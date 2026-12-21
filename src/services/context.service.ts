@@ -19,8 +19,11 @@ const weatherCache = new Map<string, CachedWeather>();
 
 async function fetchWeatherForCity(city: string): Promise<CachedWeather> {
   const cached = weatherCache.get(city);
-  if (cached && Date.now() - cached.fetchedAtMs < WEATHER_TTL_MS) {
-    return cached;
+  if (cached) {
+    const ttl = cached.source === 'fallback' ? 60_000 : WEATHER_TTL_MS;
+    if (Date.now() - cached.fetchedAtMs < ttl) {
+      return cached;
+    }
   }
 
   const coords = getCityCentroid(city);
@@ -49,12 +52,14 @@ async function fetchWeatherForCity(city: string): Promise<CachedWeather> {
     weatherCache.set(city, entry);
     return entry;
   } catch {
-    return {
+    const fallback: CachedWeather = {
       fetchedAtMs: Date.now(),
       tempC: 27,
       condition: 'mild',
       source: 'fallback',
     };
+    weatherCache.set(city, fallback);
+    return fallback;
   } finally {
     clearTimeout(timer);
   }

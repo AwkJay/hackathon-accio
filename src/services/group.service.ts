@@ -20,13 +20,29 @@ import { addToCart } from '@/services/cart.service';
 // REQ:BONUS.GROUP
 const GROUP_TTL_MS = 6 * 3_600_000;
 
+const DIET_STRICTNESS: Record<Diet, number> = {
+  jain: 3,
+  veg: 2,
+  eggetarian: 1,
+  nonveg: 0,
+};
+
+function mergeStricterDiet(a: Diet, b: Diet): Diet {
+  return DIET_STRICTNESS[b] > DIET_STRICTNESS[a] ? b : a;
+}
+
 export async function createGroupOrder(
   db: AppDatabase,
   host: SafeUserProfile,
   input: { restaurant_id: string; title?: string },
 ) {
   const [rest] = await db
-    .select()
+    .select({
+      id: restaurants.id,
+      name: restaurants.name,
+      city: restaurants.city,
+      isOpen: restaurants.isOpen,
+    })
     .from(restaurants)
     .where(eq(restaurants.id, input.restaurant_id.trim()));
   if (!rest) {
@@ -175,6 +191,33 @@ export async function addGroupOrderItem(
       message: 'Open group order not found.',
     });
   }
+  if (group.expiresAt.getTime() <= Date.now()) {
+    throw new DomainError({
+      code: 'CONFLICT',
+      httpStatus: 409,
+      message: 'This group order link has expired.',
+    });
+  }
+
+  const [rest] = await db
+    .select({ id: restaurants.id, name: restaurants.name, isOpen: restaurants.isOpen })
+    .from(restaurants)
+    .where(eq(restaurants.id, group.restaurantId));
+  if (!rest) {
+    throw new DomainError({
+      code: 'NOT_FOUND',
+      httpStatus: 404,
+      message: 'Group restaurant not found.',
+    });
+  }
+  const openCheck = checkRestaurantOrderable(rest);
+  if (!openCheck.ok) {
+    throw new DomainError({
+      code: 'RESTAURANT_CLOSED',
+      httpStatus: 409,
+      message: openCheck.reason!,
+    });
+  }
 
   const [dish] = await db
     .select()
@@ -188,35 +231,54 @@ export async function addGroupOrderItem(
     });
   }
 
-  // Upsert participant into group's policy list
-  const exists = group.participantsJson.some(
-    (p) => p.name.toLowerCase() === input.member_name.toLowerCase(),
-  );
-  if (!exists) {
-    await db
-      .update(groupOrders)
-      .set({
-        participantsJson: [
-          ...group.participantsJson,
-          {
-            name: input.member_name,
-            diet: input.member_diet,
-            allergens: input.member_allergens,
-            joined_at: new Date().toISOString(),
-          },
-        ],
-      })
-      .where(eq(groupOrders.id, group.id));
-  }
+  // Atomic transaction prevents lost updates when multiple friends join concurrently
+  await db.transaction(async (tx) => {
+    const txDb = tx as unknown as AppDatabase;
+    const [lockedGroup] = await txDb
+      .select()
+      .from(groupOrders)
+      .where(eq(groupOrders.id, group.id))
+      .for('update');
+    const participants = lockedGroup?.participantsJson ?? group.participantsJson;
+    const existingIdx = participants.findIndex(
+      (p) => p.name.toLowerCase() === input.member_name.toLowerCase(),
+    );
+    const nextParticipants =
+      existingIdx >= 0
+        ? participants.map((p, idx) => {
+            if (idx !== existingIdx) return p;
+            return {
+              ...p,
+              diet: mergeStricterDiet(p.diet as Diet, input.member_diet),
+              allergens: Array.from(
+                new Set([...p.allergens, ...input.member_allergens]),
+              ).sort(),
+            };
+          })
+        : [
+            ...participants,
+            {
+              name: input.member_name,
+              diet: input.member_diet,
+              allergens: input.member_allergens,
+              joined_at: new Date().toISOString(),
+            },
+          ];
 
-  await db.insert(groupOrderItems).values({
-    id: generateId('gpi', 8),
-    groupOrderId: group.id,
-    memberName: input.member_name,
-    memberDiet: input.member_diet,
-    memberAllergens: input.member_allergens,
-    dishId: dish.id,
-    quantity: input.quantity,
+    await txDb
+      .update(groupOrders)
+      .set({ participantsJson: nextParticipants })
+      .where(eq(groupOrders.id, group.id));
+
+    await txDb.insert(groupOrderItems).values({
+      id: generateId('gpi', 8),
+      groupOrderId: group.id,
+      memberName: input.member_name,
+      memberDiet: input.member_diet,
+      memberAllergens: input.member_allergens,
+      dishId: dish.id,
+      quantity: input.quantity,
+    });
   });
 
   return getGroupOrderByCode(db, group.code);
@@ -227,11 +289,61 @@ export async function importGroupToHostCart(
   code: string,
   host: SafeUserProfile,
 ) {
+  const [groupRow] = await db
+    .select()
+    .from(groupOrders)
+    .where(eq(groupOrders.code, code.trim().toUpperCase()));
+  if (!groupRow) {
+    throw new DomainError({
+      code: 'NOT_FOUND',
+      httpStatus: 404,
+      message: `Group order "${code}" not found.`,
+    });
+  }
+  if (groupRow.hostUserId !== host.id) {
+    throw new DomainError({
+      code: 'FORBIDDEN',
+      httpStatus: 403,
+      message: 'Only the group host can import this group order into a cart.',
+    });
+  }
+  if (groupRow.status !== 'OPEN') {
+    throw new DomainError({
+      code: 'CONFLICT',
+      httpStatus: 409,
+      message: `Group order is already ${groupRow.status}.`,
+    });
+  }
+  if (groupRow.expiresAt.getTime() <= Date.now()) {
+    throw new DomainError({
+      code: 'CONFLICT',
+      httpStatus: 409,
+      message: 'This group order link has expired.',
+    });
+  }
+
   const group = await getGroupOrderByCode(db, code);
+  if (group.restaurant && !group.restaurant.isOpen) {
+    throw new DomainError({
+      code: 'RESTAURANT_CLOSED',
+      httpStatus: 409,
+      message: `${group.restaurant.name} is currently closed.`,
+    });
+  }
+
   const imported: string[] = [];
   const skipped: Array<{ dish_id: string; name: string; reason: string }> = [];
 
   for (const item of group.items) {
+    // Enforce group-wide safety intersection before adding to host cart
+    if (!item.safe_for_everyone) {
+      skipped.push({
+        dish_id: item.dish_id,
+        name: item.dish_name,
+        reason: `Unsafe for group member(s): ${item.conflicting_members.join(', ')}`,
+      });
+      continue;
+    }
     try {
       await addToCart(
         db,
@@ -253,9 +365,17 @@ export async function importGroupToHostCart(
     }
   }
 
+  if (imported.length > 0) {
+    await db
+      .update(groupOrders)
+      .set({ status: 'IMPORTED' })
+      .where(eq(groupOrders.id, group.id));
+  }
+
   return {
     imported_count: imported.length,
     skipped,
     group_total_inr: group.total_inr,
+    status: imported.length > 0 ? 'IMPORTED' : group.status,
   };
 }

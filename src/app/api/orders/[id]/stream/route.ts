@@ -5,6 +5,7 @@ import { getOrderById } from '@/services/order.service';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 // REQ:G3
 // Serverless-safe SSE stream driven by deterministic timestamp simulator
@@ -49,7 +50,7 @@ export async function GET(
         return;
       }
 
-      const maxDurationMs = 130_000;
+      const maxDurationMs = 55_000;
       const startedAt = Date.now();
       const interval = setInterval(async () => {
         if (closed || req.signal.aborted || Date.now() - startedAt > maxDurationMs) {

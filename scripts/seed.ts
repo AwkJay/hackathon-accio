@@ -249,17 +249,54 @@ export async function seedDatabase(db: AppDatabase) {
       orderId: 'ORD-DEMO-1003',
       confirmationId: 'cfm_demo_1003',
       daysAgo: 2,
-      dishId: 'D0002',
+      dishId: 'D0006', // Medu Vada (veg, jain_friendly, zero allergens — safe for Priya!)
     },
   ];
 
   const priya = demoAccounts[0]!;
   for (const hist of priyaOrders) {
     const [existingOrder] = await db
-      .select({ id: orders.id })
+      .select({ id: orders.id, itemsJson: orders.itemsJson })
       .from(orders)
       .where(eq(orders.id, hist.orderId));
-    if (existingOrder) continue;
+    if (existingOrder) {
+      // Heal stale seeded ORD-DEMO-1003 if an earlier DB still stored nonveg D0002 for veg Priya
+      if (
+        hist.orderId === 'ORD-DEMO-1003' &&
+        existingOrder.itemsJson.some((i) => i.dish_id === 'D0002')
+      ) {
+        const [safeDish] = await db
+          .select()
+          .from(dishes)
+          .where(eq(dishes.id, hist.dishId));
+        if (safeDish) {
+          const subtotalInr = safeDish.priceInr;
+          const deliveryFeeInr = subtotalInr >= 250 ? 0 : 25;
+          await db
+            .update(orders)
+            .set({
+              itemsJson: [
+                {
+                  dish_id: safeDish.id,
+                  name: safeDish.name,
+                  quantity: 1,
+                  unit_price_inr: safeDish.priceInr,
+                  line_total_inr: safeDish.priceInr,
+                  veg_type: safeDish.vegType as 'veg' | 'egg' | 'nonveg',
+                  jain_friendly: safeDish.jainFriendly,
+                  allergens: safeDish.allergens,
+                  prep_minutes: safeDish.prepMinutes,
+                },
+              ],
+              subtotalInr,
+              deliveryFeeInr,
+              totalInr: subtotalInr + deliveryFeeInr,
+            })
+            .where(eq(orders.id, hist.orderId));
+        }
+      }
+      continue;
+    }
 
     const [dish] = await db
       .select()

@@ -162,7 +162,13 @@ export default async function EvalsPage() {
                       <td className="px-3 py-2 font-mono font-semibold font-tabular">
                         {Math.round(s.summary.task_success_rate * 100)}%
                       </td>
-                      <td className="px-3 py-2 font-mono font-semibold text-emerald font-tabular">
+                      <td
+                        className={`px-3 py-2 font-mono font-semibold font-tabular ${
+                          s.summary.constraint_violations === 0
+                            ? 'text-emerald'
+                            : 'text-crimson'
+                        }`}
+                      >
                         {s.summary.constraint_violations}
                       </td>
                       <td className="px-3 py-2 font-mono font-tabular">

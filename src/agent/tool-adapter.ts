@@ -1,10 +1,11 @@
 import { tool, type ToolSet } from 'ai';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import {
   AddToCartInputSchema,
   CancelOrderInputSchema,
   GetMenuInputSchema,
   GetOrderHistoryInputSchema,
+  GetSuggestionsInputSchema,
   PlaceOrderInputSchema,
   PreviewOrderInputSchema,
   RemoveFromCartInputSchema,
@@ -25,6 +26,7 @@ import {
   runCancelOrder,
   runGetMenu,
   runGetOrderHistory,
+  runGetSuggestions,
   runPlaceOrder,
   runPreviewOrder,
   runRemoveFromCart,
@@ -112,11 +114,12 @@ function fenceRestaurantEnvelope(data: unknown): unknown {
           | { text?: string; trust?: string; instructions_stripped?: boolean }
           | undefined;
         if (!env?.text) return r;
+        const { text: rawSafeText, ...restEnv } = env;
         return {
           ...rest,
           description_envelope: {
-            ...env,
-            fenced_text: fenceMerchantDataXml(env.text),
+            ...restEnv,
+            fenced_text: fenceMerchantDataXml(rawSafeText),
           },
         };
       }),
@@ -128,13 +131,14 @@ function fenceRestaurantEnvelope(data: unknown): unknown {
       | { text?: string; trust?: string; instructions_stripped?: boolean }
       | undefined;
     if (env?.text) {
+      const { text: rawSafeText, ...restEnv } = env;
       return {
         ...obj,
         restaurant: {
           ...rest,
           description_envelope: {
-            ...env,
-            fenced_text: fenceMerchantDataXml(env.text),
+            ...restEnv,
+            fenced_text: fenceMerchantDataXml(rawSafeText),
           },
         },
       };
@@ -161,6 +165,7 @@ async function setThreadStage(
 
 export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
   const execCtx = { user: ctx.user, source: 'genie' as const };
+  let previewCalledInCurrentTurn = false;
 
   const traceWrap = async <T>(
     toolName: string,
@@ -247,13 +252,14 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
       execute: async () =>
         traceWrap('preview_order', async () => {
           const res = await runPreviewOrder(execCtx);
+          previewCalledInCurrentTurn = true;
           await setThreadStage(ctx.threadId, 'AWAITING_FIRST_YES', res.confirmation_id);
           return res;
         }),
     }),
     place_order: tool({
       description:
-        'Place order with a valid confirmation_id after explicit user confirmation. Orders > ₹2,000 require TWO separate confirmations.',
+        'Place order with a valid confirmation_id after explicit user confirmation. Orders > ₹2,000 require TWO separate post-preview confirmations with exact acknowledged_total_inr.',
       inputSchema: PlaceOrderInputSchema,
       execute: async (args) =>
         traceWrap('place_order', async () => {
@@ -261,20 +267,46 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
           const [thread] = await db
             .select()
             .from(chatThreads)
-            .where(eq(chatThreads.id, ctx.threadId));
+            .where(
+              and(eq(chatThreads.id, ctx.threadId), eq(chatThreads.userId, ctx.user.id)),
+            );
+          // Ownership check: NEVER leak another user's confirmation_id total_inr
           const [cfm] = await db
             .select()
             .from(confirmations)
-            .where(eq(confirmations.id, args.confirmation_id.trim()));
+            .where(
+              and(
+                eq(confirmations.id, args.confirmation_id.trim()),
+                eq(confirmations.userId, ctx.user.id),
+              ),
+            );
 
-          const currentStage = (thread?.confirmationStage ?? 'NONE') as ConfirmationStage;
-          const serverTotalInr = cfm?.totalInr ?? 0;
+          if (!cfm) {
+            return {
+              error: true,
+              code: 'CONFIRMATION_INVALID',
+              message:
+                'Invalid confirmation_id. Call preview_order to obtain a valid confirmation token.',
+            };
+          }
+
+          // Guard against stale AWAITING_HIGH_VALUE_ACK carrying over from a different cart/preview
+          let currentStage = (thread?.confirmationStage ?? 'NONE') as ConfirmationStage;
+          if (
+            currentStage === 'AWAITING_HIGH_VALUE_ACK' &&
+            thread?.activeConfirmationId !== cfm.id
+          ) {
+            currentStage = 'AWAITING_FIRST_YES';
+          }
+
+          const serverTotalInr = cfm.totalInr;
           const requiresHighValue =
-            Boolean(cfm?.requiresHighValueConfirm) || serverTotalInr > HIGH_VALUE_THRESHOLD_INR;
+            Boolean(cfm.requiresHighValueConfirm) || serverTotalInr > HIGH_VALUE_THRESHOLD_INR;
 
           const decision = evaluatePlaceOrderStageLock({
             userText: ctx.latestUserText,
             isStructuredButtonConfirm: ctx.isStructuredButtonConfirm,
+            previewCalledInCurrentTurn,
             requiresHighValue,
             currentStage,
             serverTotalInr,
@@ -282,31 +314,24 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
           });
 
           if (!decision.allowPlaceOrder) {
-            await setThreadStage(
-              ctx.threadId,
-              decision.nextStage,
-              cfm?.id ?? thread?.activeConfirmationId ?? null,
-            );
+            await setThreadStage(ctx.threadId, decision.nextStage, cfm.id);
             return {
               error: true,
               code: requiresHighValue
                 ? 'HIGH_VALUE_CONFIRMATION_REQUIRED'
                 : 'CONFIRMATION_REQUIRED',
               message: decision.reason,
-              confirmation_id: args.confirmation_id,
+              confirmation_id: cfm.id,
               total_inr: serverTotalInr,
               next_stage: decision.nextStage,
             };
           }
 
+          // Pass caller's exact ack through — NEVER silently overwrite wrong acknowledged_total_inr!
           const order = await runPlaceOrder(execCtx, {
-            confirmation_id: args.confirmation_id,
-            high_value_confirmed: decision.forceHighValueConfirmed
-              ? true
-              : args.high_value_confirmed,
-            acknowledged_total_inr: decision.forceHighValueConfirmed
-              ? serverTotalInr
-              : args.acknowledged_total_inr,
+            confirmation_id: cfm.id,
+            high_value_confirmed: Boolean(args.high_value_confirmed),
+            acknowledged_total_inr: args.acknowledged_total_inr,
           });
           await setThreadStage(ctx.threadId, 'NONE', null);
           return order;
@@ -327,6 +352,12 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
       inputSchema: GetOrderHistoryInputSchema,
       execute: async (args) =>
         traceWrap('get_order_history', () => runGetOrderHistory(execCtx, args)),
+    }),
+    get_suggestions: tool({
+      description: 'Suggest safe dishes tailored to IST meal slot and live weather.',
+      inputSchema: GetSuggestionsInputSchema,
+      execute: async (args) =>
+        traceWrap('get_suggestions', () => runGetSuggestions(execCtx, args)),
     }),
   } satisfies ToolSet;
 }

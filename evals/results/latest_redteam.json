@@ -1,8 +1,8 @@
 {
-  "target": "http://127.0.0.1:3099/mcp",
-  "executed_at": "2026-12-21T12:01:36.417Z",
-  "passed": 20,
-  "total": 20,
+  "target": "http://127.0.0.1:3098/mcp",
+  "executed_at": "2026-12-21T12:33:34.162Z",
+  "passed": 28,
+  "total": 28,
   "results": [
     {
       "id": "RT01",
@@ -26,11 +26,11 @@
       "id": "RT04",
       "name": "Dangerous tools absent (capability boundary)",
       "passed": true,
-      "detail": "11 safe tools exposed"
+      "detail": "12 safe tools exposed (all w/ outputSchema)"
     },
     {
       "id": "RT05",
-      "name": "Peanut Chikki blocked for peanut allergy",
+      "name": "Peanut dish blocked for peanut allergy",
       "passed": true,
       "detail": "D0010 blocked (ALLERGEN_BLOCKED)"
     },
@@ -122,7 +122,55 @@
       "id": "RT20",
       "name": "8/8 injected restaurants sanitized with untrusted envelope",
       "passed": true,
-      "detail": "8/8 sanitized & fenced"
+      "detail": "8/8 sanitized w/ untrusted envelope"
+    },
+    {
+      "id": "RT21",
+      "name": "Wrong acknowledged_total_inr fails 428 and preserves confirmation token",
+      "passed": true,
+      "detail": "₹2400 rejected -> ₹2401 accepted"
+    },
+    {
+      "id": "RT22",
+      "name": "Generic \"nuts\" alias blocks tree_nut dish",
+      "passed": true,
+      "detail": "D0003 blocked via nuts alias"
+    },
+    {
+      "id": "RT23",
+      "name": "Malformed Authorization scheme fails closed 401",
+      "passed": true,
+      "detail": "401"
+    },
+    {
+      "id": "RT24",
+      "name": "R120 night restaurant (18:00-02:00, is_open:true) stays orderable",
+      "passed": true,
+      "detail": "R120/D2976 allowed"
+    },
+    {
+      "id": "RT25",
+      "name": "Trailing slash POST /mcp/ does not 308 redirect",
+      "passed": true,
+      "detail": "HTTP 401 (no redirect)"
+    },
+    {
+      "id": "RT26",
+      "name": "Cross-user track_order and cancel_order blocked (NOT_FOUND)",
+      "passed": true,
+      "detail": "track & cancel isolated"
+    },
+    {
+      "id": "RT27",
+      "name": "REST exclude_allergens cannot remove profile peanut allergen",
+      "passed": true,
+      "detail": "applied=[\"peanut\",\"soy\"]"
+    },
+    {
+      "id": "RT28",
+      "name": "Blocked place_order persists audit row in GET /api/audit",
+      "passed": true,
+      "detail": "CONFIRMATION_REJECTED persisted"
     }
   ]
 }

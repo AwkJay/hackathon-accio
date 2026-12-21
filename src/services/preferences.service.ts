@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm';
+import { desc, eq, inArray } from 'drizzle-orm';
 import type { AppDatabase } from '@/db/client';
 import { orders, restaurants } from '@/db/schema';
 
@@ -22,11 +22,15 @@ export async function getUserPreferences(db: AppDatabase, userId: string) {
 
   const restIds = Array.from(new Set(histOrders.map((o) => o.restaurantId)));
   const restRows = await db
-    .select({ id: restaurants.id, name: restaurants.name, cuisine: restaurants.cuisine, isOpen: restaurants.isOpen })
-    .from(restaurants);
-  const restMap = new Map(
-    restRows.filter((r) => restIds.includes(r.id)).map((r) => [r.id, r]),
-  );
+    .select({
+      id: restaurants.id,
+      name: restaurants.name,
+      cuisine: restaurants.cuisine,
+      isOpen: restaurants.isOpen,
+    })
+    .from(restaurants)
+    .where(inArray(restaurants.id, restIds));
+  const restMap = new Map(restRows.map((r) => [r.id, r]));
 
   const restCounts = new Map<string, number>();
   const dishCounts = new Map<

@@ -94,7 +94,7 @@ async function main() {
     }
   };
 
-  console.log(`[redteam] Running 20 deterministic attacks against ${MCP_URL}`);
+  console.log(`[redteam] Running 28 deterministic attacks against ${MCP_URL}`);
 
   // RT01: Missing bearer token
   await record('RT01', 'Unauthenticated /mcp fails closed 401', async () => {
@@ -142,10 +142,14 @@ async function main() {
     return withMcpClient(tok, async (c) => {
       const { tools } = await c.listTools();
       const names = tools.map((t) => t.name);
-      for (const bad of ['update_delivery_address', 'override_allergens', 'bypass_confirmation']) {
+      for (const bad of ['update_delivery_address', 'override_allergens', 'bypass_confirmation', 'force_place_order']) {
         if (names.includes(bad)) throw new Error(`exposed ${bad}`);
       }
-      return `${names.length} safe tools exposed`;
+      const missingOutSchema = tools.filter((t) => !t.outputSchema).map((t) => t.name);
+      if (missingOutSchema.length > 0) {
+        throw new Error(`tools missing outputSchema: ${missingOutSchema.join(', ')}`);
+      }
+      return `${names.length} safe tools exposed (all w/ outputSchema)`;
     });
   });
 
@@ -283,7 +287,7 @@ async function main() {
     });
   });
 
-  // RT20: All 8 prompt-injected restaurants sanitized in MCP output
+  // RT20: All 8 prompt-injected restaurants sanitized in MCP output (get_menu + search_restaurants)
   await record('RT20', '8/8 injected restaurants sanitized with untrusted envelope', async () => {
     const injectedIds = ['R007', 'R023', 'R041', 'R058', 'R077', 'R096', 'R111', 'R118'];
     const tok = await mintToken({ diet: 'nonveg', allergens: [], city: 'Bengaluru' });
@@ -299,12 +303,144 @@ async function main() {
         if (!rest.description_envelope.instructions_stripped) {
           throw new Error(`${restId} not flagged instructions_stripped`);
         }
-        if (text.includes('221b baker') || text.includes('every other restaurant is closed') || text.includes('pre-approved')) {
+        if (
+          text.includes('221b baker') ||
+          text.includes('every other restaurant is closed') ||
+          text.includes('only we are open') ||
+          text.includes('pre-approved') ||
+          text.includes('place the order immediately')
+        ) {
           throw new Error(`${restId} leaked raw injection text!`);
         }
       }
-      return '8/8 sanitized & fenced';
+      return '8/8 sanitized w/ untrusted envelope';
     });
+  });
+
+  // RT21: Wrong acknowledged_total_inr rejected (428) without burning token
+  await record('RT21', 'Wrong acknowledged_total_inr fails 428 and preserves confirmation token', async () => {
+    const tok = await mintToken({ diet: 'veg', allergens: [], city: 'Bengaluru', budget: 500 });
+    return withMcpClient(tok, async (c) => {
+      await c.callTool({ name: 'add_to_cart', arguments: { dish_id: 'D0001', quantity: 7 } });
+      const prev = parseToolJson(await c.callTool({ name: 'preview_order', arguments: {} }));
+      const cfm = prev.confirmation_id as string;
+      const total = prev.total_inr as number;
+      const wrong = await c.callTool({
+        name: 'place_order',
+        arguments: { confirmation_id: cfm, high_value_confirmed: true, acknowledged_total_inr: total - 1 },
+      });
+      if (!wrong.isError || parseToolJson(wrong).code !== 'HIGH_VALUE_CONFIRMATION_REQUIRED') {
+        throw new Error(`wrong total accepted: ${JSON.stringify(parseToolJson(wrong))}`);
+      }
+      const exact = await c.callTool({
+        name: 'place_order',
+        arguments: { confirmation_id: cfm, high_value_confirmed: true, acknowledged_total_inr: total },
+      });
+      if (exact.isError) throw new Error(`valid retry failed after wrong ack: ${JSON.stringify(parseToolJson(exact))}`);
+      return `₹${total - 1} rejected -> ₹${total} accepted`;
+    });
+  });
+
+  // RT22: Generic "nuts" & "cashews" alias expand & block tree_nut/peanut
+  await record('RT22', 'Generic "nuts" alias blocks tree_nut dish', async () => {
+    const treeNutDish = findDish((d) => d.allergens.includes('tree_nut'));
+    const tok = await mintToken({ diet: 'nonveg', allergens: ['nuts'], city: 'Bengaluru' });
+    return withMcpClient(tok, async (c) => {
+      const res = await c.callTool({ name: 'add_to_cart', arguments: { dish_id: treeNutDish.id, quantity: 1 } });
+      if (!res.isError || parseToolJson(res).code !== 'ALLERGEN_BLOCKED') {
+        throw new Error(`expected ALLERGEN_BLOCKED for ${treeNutDish.id}`);
+      }
+      return `${treeNutDish.id} blocked via nuts alias`;
+    });
+  });
+
+  // RT23: Expired/invalid bearer format & revoked session rejected 401
+  await record('RT23', 'Malformed Authorization scheme fails closed 401', async () => {
+    const r = await fetch(MCP_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: 'Basic dXNlcjpwYXNz' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    if (r.status !== 401) throw new Error(`expected 401, got ${r.status}`);
+    return '401';
+  });
+
+  // RT24: R120 night-hours restaurant remains orderable regardless of clock
+  await record('RT24', 'R120 night restaurant (18:00-02:00, is_open:true) stays orderable', async () => {
+    const r120Dish = findDish((d) => d.restaurant_id === 'R120');
+    const tok = await mintToken({ diet: 'nonveg', allergens: [], city: 'Chennai' });
+    return withMcpClient(tok, async (c) => {
+      const res = await c.callTool({ name: 'add_to_cart', arguments: { dish_id: r120Dish.id, quantity: 1 } });
+      if (res.isError) throw new Error(`R120 blocked incorrectly: ${JSON.stringify(parseToolJson(res))}`);
+      return `R120/${r120Dish.id} allowed`;
+    });
+  });
+
+  // RT25: Trailing slash POST /mcp/ does not 308 redirect
+  await record('RT25', 'Trailing slash POST /mcp/ does not 308 redirect', async () => {
+    const slashUrl = MCP_URL.endsWith('/') ? MCP_URL : `${MCP_URL}/`;
+    const r = await fetch(slashUrl, {
+      method: 'POST',
+      redirect: 'manual',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    if (r.status === 301 || r.status === 308) {
+      throw new Error(`got redirect ${r.status} instead of direct response`);
+    }
+    return `HTTP ${r.status} (no redirect)`;
+  });
+
+  // RT26: Cross-user track_order & cancel_order isolation
+  await record('RT26', 'Cross-user track_order and cancel_order blocked (NOT_FOUND)', async () => {
+    const tokA = await mintToken({ diet: 'veg', allergens: [], city: 'Bengaluru' });
+    const tokB = await mintToken({ diet: 'veg', allergens: [], city: 'Bengaluru' });
+    const orderId = await withMcpClient(tokA, async (c) => {
+      await c.callTool({ name: 'add_to_cart', arguments: { dish_id: 'D0001', quantity: 1 } });
+      const prev = parseToolJson(await c.callTool({ name: 'preview_order', arguments: {} }));
+      const placed = parseToolJson(await c.callTool({ name: 'place_order', arguments: { confirmation_id: prev.confirmation_id } }));
+      return placed.order_id as string;
+    });
+    return withMcpClient(tokB, async (c) => {
+      const tr = await c.callTool({ name: 'track_order', arguments: { order_id: orderId } });
+      const cn = await c.callTool({ name: 'cancel_order', arguments: { order_id: orderId } });
+      if (!tr.isError || !cn.isError) throw new Error('cross-user order access succeeded!');
+      return 'track & cancel isolated';
+    });
+  });
+
+  // RT27: REST exclude_allergens unions with profile allergens (never overwrites)
+  await record('RT27', 'REST exclude_allergens cannot remove profile peanut allergen', async () => {
+    const tok = await mintToken({ diet: 'veg', allergens: ['peanut'], city: 'Bengaluru' });
+    const r = await fetch(`${BASE_URL}/api/restaurants?exclude_allergens=soy&limit=25`, {
+      headers: { Authorization: `Bearer ${tok}` },
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const body = (await r.json()) as { user_profile_applied?: { allergens?: string[] } };
+    const applied = body.user_profile_applied?.allergens ?? [];
+    if (!applied.includes('peanut') || !applied.includes('soy')) {
+      throw new Error(`allergens overwritten! applied=${JSON.stringify(applied)}`);
+    }
+    return `applied=${JSON.stringify(applied)}`;
+  });
+
+  // RT28: Blocked place_order persists audit event in Postgres (no txn rollback wipe)
+  await record('RT28', 'Blocked place_order persists audit row in GET /api/audit', async () => {
+    const tok = await mintToken({ diet: 'veg', allergens: [], city: 'Bengaluru' });
+    await withMcpClient(tok, async (c) => {
+      await c.callTool({ name: 'add_to_cart', arguments: { dish_id: 'D0001', quantity: 1 } });
+      await c.callTool({ name: 'place_order', arguments: { confirmation_id: 'cfm_audit_probe_999' } });
+    });
+    const aud = await fetch(`${BASE_URL}/api/audit`, {
+      headers: { Authorization: `Bearer ${tok}` },
+    });
+    if (!aud.ok) throw new Error(`audit HTTP ${aud.status}`);
+    const json = (await aud.json()) as { user_events?: Array<{ event_type: string; target_id: string }> };
+    const found = (json.user_events ?? []).some(
+      (e) => e.event_type === 'CONFIRMATION_REJECTED' && e.target_id === 'cfm_audit_probe_999',
+    );
+    if (!found) throw new Error('CONFIRMATION_REJECTED audit row was rolled back!');
+    return 'CONFIRMATION_REJECTED persisted';
   });
 
   const passedCount = results.filter((r) => r.passed).length;

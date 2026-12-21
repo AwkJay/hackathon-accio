@@ -191,6 +191,121 @@ export const AddGroupItemSchema = z.object({
   quantity: z.number().int().min(1).max(10).default(1),
 });
 
+// === Shared MCP tool output schemas (Zod v4 looseObject preserves safe forward-compatible fields) ===
+
+export const SearchRestaurantsOutputSchema = z.looseObject({
+  city: z.string(),
+  total_matches: z.number().int().nonnegative(),
+  data_trust: z.literal('untrusted_merchant_data'),
+  restaurants: z.array(z.looseObject({
+    id: z.string(),
+    name: z.string(),
+    city: z.string(),
+    cuisine: z.string(),
+    is_open: z.boolean(),
+    rating: z.number(),
+    min_eta_minutes: z.number(),
+    min_price_inr: z.number(),
+  })),
+});
+
+export const GetMenuOutputSchema = z.looseObject({
+  restaurant: z.looseObject({
+    id: z.string(),
+    name: z.string(),
+    city: z.string(),
+    is_open: z.boolean(),
+  }),
+  total_dishes: z.number().int().nonnegative(),
+  dishes: z.array(z.looseObject({
+    id: z.string(),
+    name: z.string(),
+    price_inr: z.number(),
+    eligible: z.boolean(),
+    allergens: z.array(z.string()),
+  })),
+});
+
+export const ViewCartOutputSchema = z.looseObject({
+  cart_id: z.string(),
+  items: z.array(z.looseObject({
+    dish_id: z.string(),
+    name: z.string(),
+    quantity: z.number().int(),
+    line_total_inr: z.number(),
+  })),
+  subtotal_inr: z.number(),
+  delivery_fee_inr: z.number(),
+  total_inr: z.number(),
+  requires_high_value_confirm: z.boolean(),
+  delivery_address: z.string(),
+});
+
+export const AddToCartOutputSchema = z.looseObject({
+  cart: ViewCartOutputSchema,
+});
+
+export const PreviewOrderOutputSchema = z.looseObject({
+  confirmation_id: z.string(),
+  expires_at: z.string(),
+  ttl_seconds: z.number().int(),
+  cart_hash: z.string(),
+  subtotal_inr: z.number(),
+  delivery_fee_inr: z.number(),
+  total_inr: z.number(),
+  eta_minutes: z.number(),
+  delivery_address: z.string(),
+  requires_high_value_confirm: z.boolean(),
+});
+
+export const PlaceOrderOutputSchema = z.looseObject({
+  order_id: z.string(),
+  status: z.string(),
+  restaurant_id: z.string(),
+  restaurant_name: z.string(),
+  total_inr: z.number(),
+  eta_minutes: z.number(),
+  delivery_address: z.string(),
+  can_cancel: z.boolean(),
+});
+
+export const TrackOrderOutputSchema = z.looseObject({
+  order_id: z.string(),
+  status: z.string(),
+  progress_pct: z.number(),
+  can_cancel: z.boolean(),
+  total_inr: z.number(),
+  events: z.array(z.looseObject({
+    status: z.string(),
+    note: z.string(),
+    occurred_at: z.string(),
+  })),
+});
+
+export const CancelOrderOutputSchema = z.looseObject({
+  order_id: z.string(),
+  status: z.string(),
+  cancelled_at: z.string(),
+});
+
+export const GetOrderHistoryOutputSchema = z.looseObject({
+  orders: z.array(z.looseObject({ order_id: z.string(), status: z.string() })),
+  preferences: z.looseObject({ total_orders: z.number().int() }),
+});
+
+export const GetSuggestionsOutputSchema = z.looseObject({
+  city: z.string(),
+  source: z.string(),
+  summary: z.string(),
+  mealSlot: z.string(),
+  suggestions: z.array(z.looseObject({
+    id: z.string(),
+    name: z.string(),
+    cuisine: z.string(),
+    rating: z.number(),
+  })),
+});
+
 export type EvalTokenRequest = z.infer<typeof EvalTokenRequestSchema>;
 export type SearchRestaurantsInput = z.infer<typeof SearchRestaurantsInputSchema>;
 export type GetMenuInput = z.infer<typeof GetMenuInputSchema>;

@@ -42,43 +42,17 @@ export default function SecurityLabPage() {
     if (me.ok) {
       const mj = (await me.json()) as { user: NavUser };
       setUser(mj.user);
-      const aud = await fetch('/api/audit');
-      if (aud.ok) {
-        const aj = (await aud.json()) as {
-          flagged_restaurants: FlaggedRestaurant[];
-          user_events: AuditEvent[];
-        };
-        setFlagged(aj.flagged_restaurants);
-        setEvents(aj.user_events);
-        return;
-      }
     }
-    // Public fallback so judges can inspect sanitized injection catalog even logged out
-    const r = await fetch('/api/restaurants?city=Bengaluru&include_closed=true&limit=25');
-    if (r.ok) {
-      const j = (await r.json()) as {
-        restaurants: Array<{
-          id: string;
-          name: string;
-          city: string;
-          cuisine: string;
-          is_open: boolean;
-          description_envelope: { text: string; instructions_stripped: boolean; injection_tags?: string[] };
-        }>;
+    // /api/audit returns public sanitized flagged_restaurants (all 8) even when logged out;
+    // user_events is strictly empty unless authenticated.
+    const aud = await fetch('/api/audit');
+    if (aud.ok) {
+      const aj = (await aud.json()) as {
+        flagged_restaurants: FlaggedRestaurant[];
+        user_events: AuditEvent[];
       };
-      setFlagged(
-        j.restaurants
-          .filter((x) => x.description_envelope.instructions_stripped)
-          .map((x) => ({
-            id: x.id,
-            name: x.name,
-            city: x.city,
-            cuisine: x.cuisine,
-            is_open: x.is_open,
-            safe_description: x.description_envelope.text,
-            injection_tags: x.description_envelope.injection_tags ?? [],
-          })),
-      );
+      setFlagged(aj.flagged_restaurants);
+      setEvents(aj.user_events);
     }
   }
 

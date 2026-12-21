@@ -7,6 +7,7 @@ import Link from 'next/link';
 import {
   ChevronDown,
   ChevronRight,
+  RotateCcw,
   Send,
   ShieldAlert,
   ShieldCheck,
@@ -118,9 +119,148 @@ function ToolTracePart({ part }: { part: Record<string, unknown> }) {
   );
 }
 
-export function GenieStudio() {
-  const [user, setUser] = useState<NavUser | null>(null);
-  const [authChecked, setAuthChecked] = useState(false);
+interface LiveOrderEvent {
+  order_id: string;
+  status: string;
+  progress_pct: number;
+  restaurant_name?: string;
+  total_inr: number;
+  next_status?: string | null;
+  next_status_in_seconds?: number | null;
+}
+
+interface DecisionHeaderTelemetry {
+  confirm: number | null;
+  ambiguous: number | null;
+  injection: number | null;
+  model: string | null;
+}
+
+function InlineOrderSseCard({ orderId }: { orderId: string }) {
+  const [live, setLive] = useState<LiveOrderEvent | null>(null);
+
+  useEffect(() => {
+    const es = new EventSource(`/api/orders/${encodeURIComponent(orderId)}/stream`);
+    es.onmessage = (evt) => {
+      try {
+        const parsed = JSON.parse(evt.data) as LiveOrderEvent;
+        setLive(parsed);
+        if (parsed.status === 'DELIVERED' || parsed.status === 'CANCELLED') {
+          es.close();
+        }
+      } catch {
+        // Ignore malformed SSE keep-alive chunks
+      }
+    };
+    es.onerror = () => {
+      es.close();
+    };
+    return () => es.close();
+  }, [orderId]);
+
+  return (
+    <div className="mx-4 mt-3 rounded-xl border border-emerald/30 bg-emerald-soft/40 p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-2">
+          <span className="inline-block h-2 w-2 rounded-full bg-emerald" />
+          <span className="font-mono font-semibold text-ink">{orderId}</span>
+          <span className="rounded-full bg-emerald-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald">
+            {live?.status ?? 'CONNECTING'}
+          </span>
+        </div>
+        <Link
+          href={`/orders/${orderId}`}
+          className="font-mono text-[10px] font-semibold text-emerald underline"
+        >
+          Open live tracker →
+        </Link>
+      </div>
+      <div className="mt-2 h-1.5 w-full rounded-full bg-hairline">
+        <div
+          className="h-full rounded-full bg-emerald transition-all"
+          style={{ width: `${live?.progress_pct ?? 15}%` }}
+        />
+      </div>
+      <p className="mt-1.5 font-mono text-[10px] text-ink-secondary">
+        {live
+          ? `₹${live.total_inr} · ${live.restaurant_name ?? 'Order'}${
+              live.next_status && live.next_status_in_seconds !== null
+                ? ` · Next: ${live.next_status} in ${live.next_status_in_seconds}s`
+                : ''
+            }`
+          : 'Streaming order lifecycle via SSE…'}
+      </p>
+    </div>
+  );
+}
+
+const THREAD_STORAGE_KEY = 'twiggy_active_thread_id';
+
+function readStoredThreadId(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.sessionStorage.getItem(THREAD_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredThreadId(id: string | null) {
+  if (typeof window === 'undefined') return;
+  try {
+    if (id) window.sessionStorage.setItem(THREAD_STORAGE_KEY, id);
+    else window.sessionStorage.removeItem(THREAD_STORAGE_KEY);
+  } catch {
+    // ignore storage quota / privacy mode errors
+  }
+}
+
+function createGenieTransport(
+  onMeta: (meta: { model?: string; decisions?: DecisionHeaderTelemetry | null }) => void,
+) {
+  return new DefaultChatTransport({
+    api: '/api/chat',
+    fetch: async (url, init) => {
+      let nextInit = init;
+      const storedTid = readStoredThreadId();
+      if (init?.body && typeof init.body === 'string' && storedTid) {
+        try {
+          const parsed = JSON.parse(init.body) as Record<string, unknown>;
+          parsed.threadId = storedTid;
+          nextInit = { ...init, body: JSON.stringify(parsed) };
+        } catch {
+          // Leave body untouched if not JSON
+        }
+      }
+      const res = await fetch(url, nextInit);
+      const tid = res.headers.get('X-Twiggy-Thread-Id');
+      if (tid) writeStoredThreadId(tid);
+      const mdl = res.headers.get('X-Twiggy-Model') ?? undefined;
+      const dec = res.headers.get('X-Twiggy-Decisions');
+      let parsedDec: DecisionHeaderTelemetry | null | undefined;
+      if (dec) {
+        try {
+          parsedDec = JSON.parse(dec) as DecisionHeaderTelemetry;
+        } catch {
+          parsedDec = null;
+        }
+      }
+      if (mdl || parsedDec !== undefined) {
+        onMeta({ model: mdl, decisions: parsedDec });
+      }
+      return res;
+    },
+  });
+}
+
+export function GenieStudio({
+  initialUser = null,
+  initialRedteam = null,
+}: {
+  initialUser?: NavUser | null;
+  initialRedteam?: { passed: number; total: number } | null;
+}) {
+  const [user, setUser] = useState<NavUser | null>(initialUser);
   const [profileOpen, setProfileOpen] = useState(false);
   const [cart, setCart] = useState<CartDto | null>(null);
   const [prefs, setPrefs] = useState<PreferencesDto | null>(null);
@@ -131,13 +271,20 @@ export function GenieStudio() {
   const [lastOrderId, setLastOrderId] = useState<string | null>(null);
   const [lastActionNote, setLastActionNote] = useState<string | null>(null);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
+  const [activeModel, setActiveModel] = useState<string>('Qwen4-35B-A3B');
+  const [decisions, setDecisions] = useState<DecisionHeaderTelemetry | null>(null);
 
-  const transport = useMemo(
-    () => new DefaultChatTransport({ api: '/api/chat' }),
+  const handleMeta = useCallback(
+    (meta: { model?: string; decisions?: DecisionHeaderTelemetry | null }) => {
+      if (meta.model) setActiveModel(meta.model);
+      if (meta.decisions !== undefined) setDecisions(meta.decisions);
+    },
     [],
   );
 
-  const { messages, sendMessage, status, error: chatError } = useChat({
+  const transport = useMemo(() => createGenieTransport(handleMeta), [handleMeta]);
+
+  const { messages, setMessages, sendMessage, status, error: chatError } = useChat({
     transport,
   });
 
@@ -145,12 +292,10 @@ export function GenieStudio() {
     const meRes = await fetch('/api/auth/me');
     if (!meRes.ok) {
       setUser(null);
-      setAuthChecked(true);
       return;
     }
     const meJson = (await meRes.json()) as { user: NavUser };
     setUser(meJson.user);
-    setAuthChecked(true);
 
     const [cartRes, prefRes, auditRes, ctxRes] = await Promise.all([
       fetch('/api/cart'),
@@ -186,20 +331,45 @@ export function GenieStudio() {
     return () => clearTimeout(id);
   }, [refreshData]);
 
-  // Refresh cart & audit counter whenever assistant finishes a streaming turn
+  // Refresh cart, audit counter, and detect placed order_id for inline SSE tracking
   useEffect(() => {
     if (user && status === 'ready' && messages.length > 0) {
       const id = setTimeout(() => {
+        for (let i = messages.length - 1; i >= 0; i--) {
+          const msg = messages[i];
+          if (msg?.role !== 'assistant') continue;
+          for (const part of msg.parts ?? []) {
+            if (part.type === 'tool-place_order') {
+              const out = (part as unknown as { output?: { order_id?: string; error?: boolean } })
+                .output;
+              if (out?.order_id && !out.error) {
+                setLastOrderId(out.order_id);
+                break;
+              }
+            }
+          }
+        }
         void refreshData();
       }, 0);
       return () => clearTimeout(id);
     }
-  }, [status, messages.length, user, refreshData]);
+  }, [status, messages, user, refreshData]);
 
   async function handleLogout() {
     await fetch('/api/auth/logout', { method: 'POST' });
+    writeStoredThreadId(null);
+    setMessages([]);
+    setDecisions(null);
+    setLastOrderId(null);
     setUser(null);
     setCart(null);
+  }
+
+  function handleNewChat() {
+    writeStoredThreadId(null);
+    setMessages([]);
+    setDecisions(null);
+    setLastActionNote(null);
   }
 
   async function handleSubmitPrompt(text?: string) {
@@ -305,18 +475,10 @@ export function GenieStudio() {
     return undefined;
   }, [messages]);
 
-  if (!authChecked) {
-    return (
-      <div className="min-h-screen bg-paper">
-        <AppNav user={null} />
-        <main className="mx-auto max-w-5xl px-4 py-16 text-sm text-ink-secondary">
-          Loading studio…
-        </main>
-      </div>
-    );
-  }
-
   if (!user) {
+    const redteamBadge = initialRedteam
+      ? `${initialRedteam.passed}/${initialRedteam.total} Red-Team Verified · Remote MCP at /mcp`
+      : 'Zero-Trust Remote MCP at /mcp';
     return (
       <div className="min-h-screen bg-paper">
         <AppNav user={null} />
@@ -324,7 +486,7 @@ export function GenieStudio() {
           <div className="space-y-5">
             <p className="inline-flex items-center gap-2 rounded-full border border-hairline bg-surface px-3 py-1 font-mono text-[11px] font-medium text-emerald">
               <ShieldCheck className="h-3.5 w-3.5" />
-              20/20 Red-Team Verified · Remote MCP at /mcp
+              {redteamBadge}
             </p>
             <h1 className="font-display text-4xl font-semibold tracking-tight text-ink sm:text-5xl">
               Order safely from any AI assistant.
@@ -410,10 +572,20 @@ export function GenieStudio() {
                 Genie Ordering Studio
               </h1>
               <span className="rounded-full bg-subtle px-2 py-0.5 font-mono text-[10px] text-ink-secondary">
-                Qwen4-35B-A3B · d3-flash
+                {activeModel}
+                {decisions?.model ? ` · ${decisions.model}` : ''}
               </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {decisions && (
+                <span
+                  title="Advisory SystemOne probabilities (never replace deterministic code gates)"
+                  className="rounded-full border border-hairline bg-paper px-2 py-0.5 font-mono text-[10px] text-trust-slate"
+                >
+                  ambig:{decisions.ambiguous ?? '—'} · inj:{decisions.injection ?? '—'}
+                  {decisions.confirm !== null ? ` · conf:${decisions.confirm}` : ''}
+                </span>
+              )}
               {contextChip && (
                 <button
                   type="button"
@@ -423,16 +595,20 @@ export function GenieStudio() {
                   {contextChip}
                 </button>
               )}
-              {lastOrderId && (
-                <Link
-                  href={`/orders/${lastOrderId}`}
-                  className="rounded-full bg-emerald-soft px-2.5 py-1 font-mono text-[10px] font-semibold text-emerald"
+              {messages.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleNewChat}
+                  className="inline-flex items-center gap-1 rounded-full border border-hairline bg-paper px-2.5 py-1 font-mono text-[10px] text-ink-secondary hover:border-border-strong hover:text-ink"
                 >
-                  Track {lastOrderId} →
-                </Link>
+                  <RotateCcw className="h-3 w-3" />
+                  New chat
+                </button>
               )}
             </div>
           </div>
+
+          {lastOrderId && <InlineOrderSseCard orderId={lastOrderId} />}
 
           <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
             {messages.length === 0 && (

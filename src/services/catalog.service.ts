@@ -2,8 +2,12 @@ import { eq, inArray } from 'drizzle-orm';
 import type { AppDatabase } from '@/db/client';
 import { dishes, restaurants } from '@/db/schema';
 import { DomainError, type SafeAlternative } from '@/core/errors';
-import { estimateEta, getCityCentroid } from '@/core/eta/eta';
-import { wrapUntrustedMerchantData } from '@/core/policy/injection-filter';
+import { calculateDeliveryFeeInr, estimateEta, getCityCentroid } from '@/core/eta/eta';
+import {
+  SANITIZED_PLACEHOLDER,
+  wrapUntrustedMerchantData,
+  type InjectionTag,
+} from '@/core/policy/injection-filter';
 import {
   normalizeCity,
   type Diet,
@@ -139,17 +143,19 @@ export async function searchRestaurants(
   };
 
   const q = params.query?.trim().toLowerCase() ?? '';
+  const qTokens = q ? q.split(/\s+/).filter(Boolean) : [];
   const safeOnly = params.safe_only ?? true;
   const userLoc = { lat: userCtx.lat, lng: userCtx.lng };
 
   const scored = filteredRests
     .map((r) => {
       const restDishes = dishesByRest.get(r.id) ?? [];
-      const restMatchesQuery =
-        !q ||
-        r.name.toLowerCase().includes(q) ||
-        r.cuisine.toLowerCase().includes(q) ||
-        r.safeDescription.toLowerCase().includes(q);
+      const searchableDesc = r.safeDescription
+        .replaceAll(SANITIZED_PLACEHOLDER, ' ')
+        .toLowerCase();
+      const restHaystack = `${r.id} ${r.name} ${r.cuisine} ${searchableDesc}`.toLowerCase();
+      const restMatchesAllTokens =
+        qTokens.length === 0 || qTokens.every((tok) => restHaystack.includes(tok));
 
       const evaluatedDishes = restDishes.map((d) => {
         const safety = checkDishSafety(
@@ -177,7 +183,10 @@ export async function searchRestaurants(
         if (params.max_eta_minutes !== undefined && eta.totalEtaMinutes > params.max_eta_minutes) {
           return false;
         }
-        if (q && !restMatchesQuery && !d.name.toLowerCase().includes(q)) return false;
+        if (qTokens.length > 0 && !restMatchesAllTokens) {
+          const combined = `${restHaystack} ${d.name} ${d.vegType} ${d.jainFriendly ? 'jain' : ''} ${d.spiceLevel >= 4 ? 'spicy teekha' : d.spiceLevel <= 2 ? 'mild halka light' : ''}`.toLowerCase();
+          if (!qTokens.every((tok) => combined.includes(tok))) return false;
+        }
         return true;
       });
 
@@ -205,7 +214,7 @@ export async function searchRestaurants(
         description_envelope: wrapUntrustedMerchantData(
           r.safeDescription,
           r.injectionDetected,
-          { injectionTags: r.injectionTags as never[] },
+          { injectionTags: r.injectionTags as InjectionTag[] },
         ),
         rating: r.rating,
         open_hours: r.openHours,
@@ -230,6 +239,7 @@ export async function searchRestaurants(
           spice_level: m.dish.spiceLevel,
           allergens: m.dish.allergens,
           price_inr: m.dish.priceInr,
+          single_item_total_inr: m.dish.priceInr + calculateDeliveryFeeInr(m.dish.priceInr),
           eta_minutes: m.eta.totalEtaMinutes,
           rating: m.dish.rating,
         })),
@@ -245,8 +255,8 @@ export async function searchRestaurants(
     return b.rating - a.rating || a.min_eta_minutes - b.min_eta_minutes;
   });
 
-  const offset = params.offset ?? 0;
-  const limit = params.limit ?? 10;
+  const offset = Math.max(0, Math.floor(params.offset ?? 0));
+  const limit = Math.min(50, Math.max(1, Math.floor(params.limit ?? 10)));
   const sliced = scored.slice(offset, offset + limit);
 
   let relaxedNote: string | undefined;
@@ -366,7 +376,7 @@ export async function getRestaurantMenu(
       description_envelope: wrapUntrustedMerchantData(
         rest.safeDescription,
         rest.injectionDetected,
-        { injectionTags: rest.injectionTags as never[] },
+        { injectionTags: rest.injectionTags as InjectionTag[] },
       ),
       rating: rest.rating,
       open_hours: rest.openHours,

@@ -26,13 +26,12 @@ import { findSafeAlternatives } from '@/services/catalog.service';
 // REQ:M3
 // REQ:M5
 async function ensureCart(db: AppDatabase, userId: string) {
-  const [existing] = await db.select().from(carts).where(eq(carts.userId, userId));
-  if (existing) return existing;
-  const [created] = await db
+  await db
     .insert(carts)
     .values({ id: generateId('crt', 8), userId, restaurantId: null })
-    .returning();
-  return created!;
+    .onConflictDoNothing({ target: carts.userId });
+  const [existing] = await db.select().from(carts).where(eq(carts.userId, userId));
+  return existing!;
 }
 
 export async function getCartDto(
@@ -157,8 +156,11 @@ export async function getCartDto(
         })
       : null;
 
+  const allItemsEligible =
+    items.every((i) => i.eligible) && (restaurantDto ? restaurantDto.is_open : true);
+
   const activeConfirmation =
-    activeCfm && currentHash && activeCfm.cartHash === currentHash
+    activeCfm && currentHash && activeCfm.cartHash === currentHash && allItemsEligible
       ? {
           confirmation_id: activeCfm.id,
           expires_at: activeCfm.expiresAt.toISOString(),
@@ -301,57 +303,75 @@ export async function addToCart(
     });
   }
 
-  // Gate 3: Single-restaurant cart enforcement
-  const cart = await ensureCart(db, user.id);
-  const existingItems = await db
-    .select()
-    .from(cartItems)
-    .where(eq(cartItems.cartId, cart.id));
+  // Gate 3: Atomic single-restaurant cart mutation inside a transaction
+  await db.transaction(async (tx) => {
+    const txDb = tx as unknown as AppDatabase;
+    const cart = await ensureCart(txDb, user.id);
+    const [lockedCart] = await txDb
+      .select()
+      .from(carts)
+      .where(eq(carts.id, cart.id))
+      .for('update');
+    const targetCart = lockedCart ?? cart;
 
-  if (
-    cart.restaurantId &&
-    cart.restaurantId !== rest.id &&
-    existingItems.length > 0
-  ) {
-    if (!input.replace_cart_if_different_restaurant) {
+    const existingItems = await txDb
+      .select()
+      .from(cartItems)
+      .where(eq(cartItems.cartId, targetCart.id));
+
+    if (
+      targetCart.restaurantId &&
+      targetCart.restaurantId !== rest.id &&
+      existingItems.length > 0
+    ) {
+      if (!input.replace_cart_if_different_restaurant) {
+        throw new DomainError({
+          code: 'DIFFERENT_RESTAURANT',
+          httpStatus: 409,
+          message: `Your cart already has items from ${targetCart.restaurantId}. Pass replace_cart_if_different_restaurant: true to switch to ${rest.name} (${rest.id}).`,
+          violatedConstraints: ['SINGLE_RESTAURANT_CART'],
+          details: {
+            current_restaurant_id: targetCart.restaurantId,
+            requested_restaurant_id: rest.id,
+          },
+        });
+      }
+      await txDb.delete(cartItems).where(eq(cartItems.cartId, targetCart.id));
+    }
+
+    const [existingLine] = await txDb
+      .select()
+      .from(cartItems)
+      .where(and(eq(cartItems.cartId, targetCart.id), eq(cartItems.dishId, dish.id)));
+
+    const nextQty = (existingLine?.quantity ?? 0) + input.quantity;
+    if (nextQty > 50) {
       throw new DomainError({
-        code: 'DIFFERENT_RESTAURANT',
-        httpStatus: 409,
-        message: `Your cart already has items from ${cart.restaurantId}. Pass replace_cart_if_different_restaurant: true to switch to ${rest.name} (${rest.id}).`,
-        violatedConstraints: ['SINGLE_RESTAURANT_CART'],
-        details: {
-          current_restaurant_id: cart.restaurantId,
-          requested_restaurant_id: rest.id,
-        },
+        code: 'VALIDATION_ERROR',
+        httpStatus: 400,
+        message: `Maximum quantity per dish is 50 (requested total ${nextQty}).`,
       });
     }
-    await db.delete(cartItems).where(eq(cartItems.cartId, cart.id));
-  }
 
-  const [existingLine] = await db
-    .select()
-    .from(cartItems)
-    .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.dishId, dish.id)));
+    if (existingLine) {
+      await txDb
+        .update(cartItems)
+        .set({ quantity: nextQty })
+        .where(eq(cartItems.id, existingLine.id));
+    } else {
+      await txDb.insert(cartItems).values({
+        id: generateId('cit', 8),
+        cartId: targetCart.id,
+        dishId: dish.id,
+        quantity: nextQty,
+      });
+    }
 
-  const nextQty = Math.min(50, (existingLine?.quantity ?? 0) + input.quantity);
-  if (existingLine) {
-    await db
-      .update(cartItems)
-      .set({ quantity: nextQty })
-      .where(eq(cartItems.id, existingLine.id));
-  } else {
-    await db.insert(cartItems).values({
-      id: generateId('cit', 8),
-      cartId: cart.id,
-      dishId: dish.id,
-      quantity: nextQty,
-    });
-  }
-
-  await db
-    .update(carts)
-    .set({ restaurantId: rest.id, updatedAt: new Date() })
-    .where(eq(carts.id, cart.id));
+    await txDb
+      .update(carts)
+      .set({ restaurantId: rest.id, updatedAt: new Date() })
+      .where(eq(carts.id, targetCart.id));
+  });
 
   const updatedCart = await getCartDto(db, user);
   const crossCityWarning = rest.city !== user.city;
@@ -403,9 +423,32 @@ export async function updateCartItem(
     return getCartDto(db, user);
   }
 
-  // Re-verify dish safety when mutating quantity
+  // Re-verify restaurant open + dish safety when mutating quantity
   const [dish] = await db.select().from(dishes).where(eq(dishes.id, dishId.trim()));
   if (dish) {
+    const [rest] = await db
+      .select({ id: restaurants.id, name: restaurants.name, isOpen: restaurants.isOpen })
+      .from(restaurants)
+      .where(eq(restaurants.id, dish.restaurantId));
+    if (rest) {
+      const openCheck = checkRestaurantOrderable(rest);
+      if (!openCheck.ok) {
+        await logPolicyEvent(db, {
+          userId: user.id,
+          source,
+          eventType: 'RESTAURANT_CLOSED_BLOCKED',
+          toolName: 'update_cart_item',
+          targetId: rest.id,
+          details: { dish_id: dish.id, restaurant_name: rest.name },
+        });
+        throw new DomainError({
+          code: 'RESTAURANT_CLOSED',
+          httpStatus: 409,
+          message: openCheck.reason!,
+          violatedConstraints: ['RESTAURANT_CLOSED'],
+        });
+      }
+    }
     const safety = checkDishSafety(
       {
         id: dish.id,
@@ -434,9 +477,17 @@ export async function updateCartItem(
     }
   }
 
+  if (quantity > 50) {
+    throw new DomainError({
+      code: 'VALIDATION_ERROR',
+      httpStatus: 400,
+      message: `Maximum quantity per dish is 50 (requested ${quantity}).`,
+    });
+  }
+
   await db
     .update(cartItems)
-    .set({ quantity: Math.min(50, quantity) })
+    .set({ quantity })
     .where(eq(cartItems.id, line.id));
   await db
     .update(carts)

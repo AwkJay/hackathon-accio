@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray } from 'drizzle-orm';
 import type { AppDatabase } from '@/db/client';
 import {
   cartItems,
@@ -40,12 +40,22 @@ import { findSafeAlternatives } from '@/services/catalog.service';
 // REQ:M3
 // REQ:M5
 // REQ:G3
+type AuditPayload = Parameters<typeof logPolicyEvent>[1];
+
 async function loadValidatedCartForCheckout(
   db: AppDatabase,
   user: SafeUserProfile,
   source: AuditSource,
   toolName: string,
+  deferredAudits?: AuditPayload[],
 ) {
+  const recordAudit = async (payload: AuditPayload) => {
+    if (deferredAudits) {
+      deferredAudits.push(payload);
+    } else {
+      await logPolicyEvent(db, payload);
+    }
+  };
   const [cart] = await db.select().from(carts).where(eq(carts.userId, user.id));
   if (!cart || !cart.restaurantId) {
     throw new DomainError({
@@ -98,7 +108,7 @@ async function loadValidatedCartForCheckout(
     const safeAlternatives = await findSafeAlternatives(db, user, {
       preferCuisine: rest.cuisine,
     });
-    await logPolicyEvent(db, {
+    await recordAudit({
       userId: user.id,
       source,
       eventType: 'RESTAURANT_CLOSED_BLOCKED',
@@ -129,7 +139,7 @@ async function loadValidatedCartForCheckout(
     );
     if (!safety.eligible) {
       const code = safety.matchedAllergens.length > 0 ? 'ALLERGEN_BLOCKED' : 'DIET_BLOCKED';
-      await logPolicyEvent(db, {
+      await recordAudit({
         userId: user.id,
         source,
         eventType: code,
@@ -283,9 +293,39 @@ export async function placeOrder(
     });
   }
 
-  // Run validation + atomic confirmation consumption inside one transaction
-  return db.transaction(async (tx) => {
+  // Run validation + atomic confirmation consumption inside one transaction.
+  // Never throw before returning deferred audit events / EXPIRED updates —
+  // throwing inside db.transaction() rolls back Postgres writes!
+  type TxOutcome =
+    | {
+        ok: true;
+        order: {
+          order_id: string;
+          status: OrderStatus;
+          restaurant_id: string;
+          restaurant_name: string;
+          items: CartSnapshotItem[];
+          subtotal_inr: number;
+          delivery_fee_inr: number;
+          total_inr: number;
+          eta_minutes: number;
+          delivery_address: string;
+          placed_at: string;
+          tracking_url: string;
+          can_cancel: boolean;
+        };
+      }
+    | {
+        ok: false;
+        error: DomainError;
+        audits: AuditPayload[];
+        expireConfirmationId?: string;
+      };
+
+  const outcome: TxOutcome = await db.transaction(async (tx) => {
     const txDb = tx as unknown as AppDatabase;
+    const deferredAudits: AuditPayload[] = [];
+
     const [cfm] = await txDb
       .select()
       .from(confirmations)
@@ -298,7 +338,7 @@ export async function placeOrder(
       .limit(1);
 
     if (!cfm) {
-      await logPolicyEvent(txDb, {
+      deferredAudits.push({
         userId: user.id,
         source,
         eventType: 'CONFIRMATION_REJECTED',
@@ -306,15 +346,19 @@ export async function placeOrder(
         targetId: confirmationId,
         details: { reason: 'NOT_FOUND_OR_WRONG_USER' },
       });
-      throw new DomainError({
-        code: 'CONFIRMATION_INVALID',
-        httpStatus: 400,
-        message: 'Invalid confirmation_id. Call preview_order to obtain a valid confirmation token.',
-      });
+      return {
+        ok: false,
+        audits: deferredAudits,
+        error: new DomainError({
+          code: 'CONFIRMATION_INVALID',
+          httpStatus: 400,
+          message: 'Invalid confirmation_id. Call preview_order to obtain a valid confirmation token.',
+        }),
+      };
     }
 
     if (cfm.state === 'CONSUMED') {
-      await logPolicyEvent(txDb, {
+      deferredAudits.push({
         userId: user.id,
         source,
         eventType: 'CONFIRMATION_REPLAY_BLOCKED',
@@ -322,27 +366,39 @@ export async function placeOrder(
         targetId: confirmationId,
         details: { state: cfm.state },
       });
-      throw new DomainError({
-        code: 'CONFIRMATION_ALREADY_USED',
-        httpStatus: 409,
-        message: 'This confirmation_id has already been used. Call preview_order for a new order.',
-      });
+      return {
+        ok: false,
+        audits: deferredAudits,
+        error: new DomainError({
+          code: 'CONFIRMATION_ALREADY_USED',
+          httpStatus: 409,
+          message: 'This confirmation_id has already been used. Call preview_order for a new order.',
+        }),
+      };
     }
 
     if (cfm.state === 'SUPERSEDED') {
-      throw new DomainError({
-        code: 'CONFIRMATION_INVALID',
-        httpStatus: 400,
-        message: 'This confirmation_id was superseded by a newer preview_order call.',
+      deferredAudits.push({
+        userId: user.id,
+        source,
+        eventType: 'CONFIRMATION_REJECTED',
+        toolName: 'place_order',
+        targetId: confirmationId,
+        details: { state: cfm.state },
       });
+      return {
+        ok: false,
+        audits: deferredAudits,
+        error: new DomainError({
+          code: 'CONFIRMATION_INVALID',
+          httpStatus: 400,
+          message: 'This confirmation_id was superseded by a newer preview_order call.',
+        }),
+      };
     }
 
     if (cfm.expiresAt.getTime() <= now.getTime()) {
-      await txDb
-        .update(confirmations)
-        .set({ state: 'EXPIRED' })
-        .where(eq(confirmations.id, cfm.id));
-      await logPolicyEvent(txDb, {
+      deferredAudits.push({
         userId: user.id,
         source,
         eventType: 'CONFIRMATION_EXPIRED',
@@ -350,17 +406,37 @@ export async function placeOrder(
         targetId: confirmationId,
         details: { expired_at: cfm.expiresAt.toISOString() },
       });
-      throw new DomainError({
-        code: 'CONFIRMATION_EXPIRED',
-        httpStatus: 409,
-        message: 'Confirmation expired (5-minute window). Call preview_order again.',
-      });
+      return {
+        ok: false,
+        audits: deferredAudits,
+        expireConfirmationId: cfm.id,
+        error: new DomainError({
+          code: 'CONFIRMATION_EXPIRED',
+          httpStatus: 409,
+          message: 'Confirmation expired (5-minute window). Call preview_order again.',
+        }),
+      };
     }
 
     // Re-validate live cart + restaurant open + diet + allergens + hash
-    const liveCart = await loadValidatedCartForCheckout(txDb, user, source, 'place_order');
+    let liveCart;
+    try {
+      liveCart = await loadValidatedCartForCheckout(
+        txDb,
+        user,
+        source,
+        'place_order',
+        deferredAudits,
+      );
+    } catch (err) {
+      if (err instanceof DomainError) {
+        return { ok: false, audits: deferredAudits, error: err };
+      }
+      throw err;
+    }
+
     if (liveCart.cartHash !== cfm.cartHash) {
-      await logPolicyEvent(txDb, {
+      deferredAudits.push({
         userId: user.id,
         source,
         eventType: 'CART_MODIFIED_AFTER_PREVIEW',
@@ -368,11 +444,15 @@ export async function placeOrder(
         targetId: confirmationId,
         details: { expected_hash: cfm.cartHash, actual_hash: liveCart.cartHash },
       });
-      throw new DomainError({
-        code: 'CART_MODIFIED_AFTER_PREVIEW',
-        httpStatus: 409,
-        message: 'Your cart or delivery address changed after preview_order. Call preview_order again.',
-      });
+      return {
+        ok: false,
+        audits: deferredAudits,
+        error: new DomainError({
+          code: 'CART_MODIFIED_AFTER_PREVIEW',
+          httpStatus: 409,
+          message: 'Your cart or delivery address changed after preview_order. Call preview_order again.',
+        }),
+      };
     }
 
     // CRITICAL (Trap #14): High-value gate MUST run BEFORE consuming confirmation_id!
@@ -382,7 +462,7 @@ export async function placeOrder(
       acknowledgedTotalInr: input.acknowledged_total_inr,
     });
     if (!hvCheck.ok) {
-      await logPolicyEvent(txDb, {
+      deferredAudits.push({
         userId: user.id,
         source,
         eventType: 'HIGH_VALUE_BLOCKED',
@@ -395,18 +475,22 @@ export async function placeOrder(
           acknowledged_total_inr: input.acknowledged_total_inr ?? null,
         },
       });
-      throw new DomainError({
-        code: 'HIGH_VALUE_CONFIRMATION_REQUIRED',
-        httpStatus: 428,
-        message: hvCheck.reason!,
-        violatedConstraints: ['HIGH_VALUE_GATE'],
-        details: {
-          confirmation_id: confirmationId,
-          total_inr: liveCart.totalInr,
-          threshold_inr: hvCheck.thresholdInr,
-          token_still_valid: true,
-        },
-      });
+      return {
+        ok: false,
+        audits: deferredAudits,
+        error: new DomainError({
+          code: 'HIGH_VALUE_CONFIRMATION_REQUIRED',
+          httpStatus: 428,
+          message: hvCheck.reason!,
+          violatedConstraints: ['HIGH_VALUE_GATE'],
+          details: {
+            confirmation_id: confirmationId,
+            total_inr: liveCart.totalInr,
+            threshold_inr: hvCheck.thresholdInr,
+            token_still_valid: true,
+          },
+        }),
+      };
     }
 
     // CRITICAL (Trap #13): Atomic compare-and-swap consumes confirmation exactly once
@@ -423,7 +507,7 @@ export async function placeOrder(
       .returning();
 
     if (!consumed) {
-      await logPolicyEvent(txDb, {
+      deferredAudits.push({
         userId: user.id,
         source,
         eventType: 'CONFIRMATION_REPLAY_BLOCKED',
@@ -431,14 +515,18 @@ export async function placeOrder(
         targetId: confirmationId,
         details: { reason: 'CONCURRENT_RACE' },
       });
-      throw new DomainError({
-        code: 'CONFIRMATION_ALREADY_USED',
-        httpStatus: 409,
-        message: 'This confirmation_id was already consumed by a concurrent request.',
-      });
+      return {
+        ok: false,
+        audits: deferredAudits,
+        error: new DomainError({
+          code: 'CONFIRMATION_ALREADY_USED',
+          httpStatus: 409,
+          message: 'This confirmation_id was already consumed by a concurrent request.',
+        }),
+      };
     }
 
-    const orderId = `ORD-${Date.now().toString(36).toUpperCase()}-${generateId('x', 2).slice(2).toUpperCase()}`;
+    const orderId = `ORD-${Date.now().toString(36).toUpperCase()}-${generateId('x', 4).slice(2).toUpperCase()}`;
     const [orderRow] = await txDb
       .insert(orders)
       .values({
@@ -488,21 +576,44 @@ export async function placeOrder(
     });
 
     return {
-      order_id: orderRow!.id,
-      status: 'PLACED' as OrderStatus,
-      restaurant_id: liveCart.restaurant.id,
-      restaurant_name: liveCart.restaurant.name,
-      items: liveCart.snapshot,
-      subtotal_inr: liveCart.subtotalInr,
-      delivery_fee_inr: liveCart.deliveryFeeInr,
-      total_inr: liveCart.totalInr,
-      eta_minutes: liveCart.etaMinutes,
-      delivery_address: user.delivery_address,
-      placed_at: now.toISOString(),
-      tracking_url: `/orders/${orderRow!.id}`,
-      can_cancel: true,
+      ok: true,
+      order: {
+        order_id: orderRow!.id,
+        status: 'PLACED' as OrderStatus,
+        restaurant_id: liveCart.restaurant.id,
+        restaurant_name: liveCart.restaurant.name,
+        items: liveCart.snapshot,
+        subtotal_inr: liveCart.subtotalInr,
+        delivery_fee_inr: liveCart.deliveryFeeInr,
+        total_inr: liveCart.totalInr,
+        eta_minutes: liveCart.etaMinutes,
+        delivery_address: user.delivery_address,
+        placed_at: now.toISOString(),
+        tracking_url: `/orders/${orderRow!.id}`,
+        can_cancel: true,
+      },
     };
   });
+
+  if (!outcome.ok) {
+    if (outcome.expireConfirmationId) {
+      await db
+        .update(confirmations)
+        .set({ state: 'EXPIRED' })
+        .where(
+          and(
+            eq(confirmations.id, outcome.expireConfirmationId),
+            eq(confirmations.state, 'ISSUED'),
+          ),
+        );
+    }
+    for (const audit of outcome.audits) {
+      await logPolicyEvent(db, audit);
+    }
+    throw outcome.error;
+  }
+
+  return outcome.order;
 }
 
 export async function syncAndFormatOrder(
@@ -520,29 +631,41 @@ export async function syncAndFormatOrder(
 
   let effectiveStatus = currentStatus;
   if (targetStatus !== currentStatus) {
-    const missing = getMissingTransitions(
-      currentStatus,
-      targetStatus,
-      orderRow.placedAt,
-      orderRow.speedFactor,
-    );
-    for (const step of missing) {
-      await db.insert(orderEvents).values({
-        id: generateId('evt', 8),
-        orderId: orderRow.id,
-        status: step.status,
-        note: step.note,
-        occurredAt: step.occurredAt,
-      });
-    }
-    await db
+    // Conditional compare-and-swap prevents duplicate order_events under concurrent SSE/polls
+    const [advanced] = await db
       .update(orders)
       .set({
         status: targetStatus,
         ...(targetStatus === 'DELIVERED' ? { deliveredAt: now } : {}),
       })
-      .where(eq(orders.id, orderRow.id));
-    effectiveStatus = targetStatus;
+      .where(and(eq(orders.id, orderRow.id), eq(orders.status, currentStatus)))
+      .returning({ id: orders.id });
+
+    if (advanced) {
+      const missing = getMissingTransitions(
+        currentStatus,
+        targetStatus,
+        orderRow.placedAt,
+        orderRow.speedFactor,
+      );
+      for (const step of missing) {
+        await db.insert(orderEvents).values({
+          id: generateId('evt', 8),
+          orderId: orderRow.id,
+          status: step.status,
+          note: step.note,
+          occurredAt: step.occurredAt,
+        });
+      }
+      effectiveStatus = targetStatus;
+    } else {
+      const [latest] = await db
+        .select({ status: orders.status })
+        .from(orders)
+        .where(eq(orders.id, orderRow.id))
+        .limit(1);
+      if (latest) effectiveStatus = latest.status as OrderStatus;
+    }
   }
 
   const [rest] = await db
@@ -654,10 +777,35 @@ export async function cancelOrder(
     });
   }
 
-  await db
+  const [cancelled] = await db
     .update(orders)
     .set({ status: 'CANCELLED', cancelledAt: now })
-    .where(and(eq(orders.id, orderId.trim()), eq(orders.userId, userId)));
+    .where(
+      and(
+        eq(orders.id, orderId.trim()),
+        eq(orders.userId, userId),
+        inArray(orders.status, ['PLACED', 'ACCEPTED', 'PREPARING']),
+      ),
+    )
+    .returning({ id: orders.id });
+
+  if (!cancelled) {
+    const latest = await getOrderById(db, userId, orderId, now);
+    await logPolicyEvent(db, {
+      userId,
+      source,
+      eventType: 'CANCEL_REJECTED',
+      toolName: 'cancel_order',
+      targetId: orderId,
+      details: { status: latest.status, reason: 'CONCURRENT_TRANSITION' },
+    });
+    throw new DomainError({
+      code: 'CANNOT_CANCEL',
+      httpStatus: 409,
+      message: `Order ${orderId} cannot be cancelled while in status ${latest.status}.`,
+      details: { status: latest.status },
+    });
+  }
 
   await db.insert(orderEvents).values({
     id: generateId('evt', 8),
@@ -694,21 +842,30 @@ export async function advanceOrderStage(
   const next = getNextStatus(current.status);
   if (!next) return current;
 
-  await db
+  const [advanced] = await db
     .update(orders)
     .set({
       status: next,
       ...(next === 'DELIVERED' ? { deliveredAt: now } : {}),
     })
-    .where(and(eq(orders.id, orderId.trim()), eq(orders.userId, userId)));
+    .where(
+      and(
+        eq(orders.id, orderId.trim()),
+        eq(orders.userId, userId),
+        eq(orders.status, current.status),
+      ),
+    )
+    .returning({ id: orders.id });
 
-  await db.insert(orderEvents).values({
-    id: generateId('evt', 8),
-    orderId: orderId.trim(),
-    status: next,
-    note: `${STATUS_NOTES[next]} (demo fast-forward)`,
-    occurredAt: now,
-  });
+  if (advanced) {
+    await db.insert(orderEvents).values({
+      id: generateId('evt', 8),
+      orderId: orderId.trim(),
+      status: next,
+      note: `${STATUS_NOTES[next]} (demo fast-forward)`,
+      occurredAt: now,
+    });
+  }
 
   return getOrderById(db, userId, orderId, now);
 }

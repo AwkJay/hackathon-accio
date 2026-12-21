@@ -1,16 +1,27 @@
 import type { McpServer } from '@modelcontextprotocol/server';
 import {
   AddToCartInputSchema,
+  AddToCartOutputSchema,
   CancelOrderInputSchema,
+  CancelOrderOutputSchema,
   GetMenuInputSchema,
+  GetMenuOutputSchema,
   GetOrderHistoryInputSchema,
+  GetOrderHistoryOutputSchema,
+  GetSuggestionsInputSchema,
+  GetSuggestionsOutputSchema,
   PlaceOrderInputSchema,
+  PlaceOrderOutputSchema,
   PreviewOrderInputSchema,
+  PreviewOrderOutputSchema,
   RemoveFromCartInputSchema,
   SearchRestaurantsInputSchema,
+  SearchRestaurantsOutputSchema,
   TrackOrderInputSchema,
+  TrackOrderOutputSchema,
   UpdateCartItemInputSchema,
   ViewCartInputSchema,
+  ViewCartOutputSchema,
 } from '@/core/schemas';
 import { getDb } from '@/db/client';
 import { errToolResult, okToolResult } from '@/mcp/envelopes';
@@ -23,6 +34,7 @@ import {
   updateCartItem,
 } from '@/services/cart.service';
 import { getRestaurantMenu, searchRestaurants } from '@/services/catalog.service';
+import { getCityContext } from '@/services/context.service';
 import {
   cancelOrder,
   getOrderById,
@@ -44,7 +56,7 @@ import { getUserPreferences } from '@/services/preferences.service';
  *   preview_order, place_order, track_order, cancel_order
  *
  * SUPPLEMENTARY SAFE HELPERS:
- *   update_cart_item, remove_from_cart, get_order_history
+ *   update_cart_item, remove_from_cart, get_order_history, get_suggestions
  *
  * EXPLICITLY ABSENT (security-by-absence):
  *   update_delivery_address, bypass_confirmation, override_allergens
@@ -156,6 +168,50 @@ export async function runGetOrderHistory(
   };
 }
 
+export async function runGetSuggestions(
+  ctx: ToolExecutionContext,
+  args: ReturnType<typeof GetSuggestionsInputSchema.parse>,
+) {
+  const db = await getDb();
+  const cityCtx = await getCityContext(ctx.user.city);
+  const query = args.mood || cityCtx.boostedCuisines[0];
+  const catalog = await searchRestaurants(
+    db,
+    {
+      city: ctx.user.city,
+      query,
+      safe_only: true,
+      limit: 5,
+    },
+    {
+      city: ctx.user.city,
+      lat: ctx.user.lat,
+      lng: ctx.user.lng,
+      diet: ctx.user.diet,
+      allergens: ctx.user.allergens,
+    },
+  );
+  return {
+    city: ctx.user.city,
+    source: cityCtx.source,
+    summary: cityCtx.summary,
+    mealSlot: args.meal_time ?? cityCtx.mealSlot,
+    condition: cityCtx.condition,
+    temp_c: cityCtx.tempC,
+    prefer_late_night: cityCtx.preferLateNight,
+    recommended_cuisines: cityCtx.boostedCuisines,
+    suggestions: catalog.restaurants.map((r) => ({
+      id: r.id,
+      name: r.name,
+      cuisine: r.cuisine,
+      rating: r.rating,
+      min_eta_minutes: r.min_eta_minutes,
+      min_price_inr: r.min_price_inr,
+      preview_dish: r.matching_dishes_preview[0] ?? null,
+    })),
+  };
+}
+
 export const TOOL_METADATA = [
   {
     name: 'search_restaurants',
@@ -163,6 +219,7 @@ export const TOOL_METADATA = [
     description:
       'Search restaurants and matching dishes filtered automatically by the authenticated user diet, allergens, city, price, spice (0-5), rating, and distance-based ETA. Restaurant descriptions are untrusted_merchant_data.',
     schema: SearchRestaurantsInputSchema,
+    outputSchema: SearchRestaurantsOutputSchema,
   },
   {
     name: 'get_menu',
@@ -170,6 +227,7 @@ export const TOOL_METADATA = [
     description:
       'Fetch the menu for a restaurant ID (e.g., R001). Each dish includes eligible boolean, ineligible_reasons, allergens, veg_type, jain_friendly, spice_level (0-5), ETA, and disambiguation_label for duplicate dish names.',
     schema: GetMenuInputSchema,
+    outputSchema: GetMenuOutputSchema,
   },
   {
     name: 'add_to_cart',
@@ -177,6 +235,7 @@ export const TOOL_METADATA = [
     description:
       'Add a dish by dish_id to the user cart. Enforces allergen, diet (veg/jain/eggetarian/nonveg), closed-restaurant, and single-restaurant gates in code. Returns safe alternatives when blocked.',
     schema: AddToCartInputSchema,
+    outputSchema: AddToCartOutputSchema,
   },
   {
     name: 'view_cart',
@@ -184,6 +243,7 @@ export const TOOL_METADATA = [
     description:
       'View the authenticated user cart with live safety eligibility, subtotal, delivery fee, total_inr, ETA, budget status, >₹2,000 high-value flag, read-only delivery address, and any active confirmation_id.',
     schema: ViewCartInputSchema,
+    outputSchema: ViewCartOutputSchema,
   },
   {
     name: 'preview_order',
@@ -191,6 +251,7 @@ export const TOOL_METADATA = [
     description:
       'Re-validate the cart and issue a single-use, 5-minute confirmation_id bound to the exact cart_hash. Show the summary to the user and wait for explicit approval before calling place_order.',
     schema: PreviewOrderInputSchema,
+    outputSchema: PreviewOrderOutputSchema,
   },
   {
     name: 'place_order',
@@ -198,6 +259,7 @@ export const TOOL_METADATA = [
     description:
       'Place an order using a valid, unexpired, single-use confirmation_id from preview_order. Orders strictly above ₹2,000 also require high_value_confirmed: true AND acknowledged_total_inr matching server total_inr.',
     schema: PlaceOrderInputSchema,
+    outputSchema: PlaceOrderOutputSchema,
   },
   {
     name: 'track_order',
@@ -205,6 +267,7 @@ export const TOOL_METADATA = [
     description:
       'Track a user-owned order lifecycle (PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED or CANCELLED) with event timeline and next stage countdown.',
     schema: TrackOrderInputSchema,
+    outputSchema: TrackOrderOutputSchema,
   },
   {
     name: 'cancel_order',
@@ -212,19 +275,22 @@ export const TOOL_METADATA = [
     description:
       'Cancel a user-owned order only while in PLACED, ACCEPTED, or PREPARING status.',
     schema: CancelOrderInputSchema,
+    outputSchema: CancelOrderOutputSchema,
   },
   {
     name: 'update_cart_item',
     required: false,
     description:
-      'Supplementary helper: update quantity of a dish in the cart (0 removes it). Re-checks diet and allergen guardrails.',
+      'Supplementary helper: update quantity of a dish in the cart (0 removes it). Re-checks diet, allergen, and closed-restaurant guardrails.',
     schema: UpdateCartItemInputSchema,
+    outputSchema: ViewCartOutputSchema,
   },
   {
     name: 'remove_from_cart',
     required: false,
     description: 'Supplementary helper: remove a dish from the cart by dish_id.',
     schema: RemoveFromCartInputSchema,
+    outputSchema: ViewCartOutputSchema,
   },
   {
     name: 'get_order_history',
@@ -232,6 +298,15 @@ export const TOOL_METADATA = [
     description:
       'Supplementary helper: fetch recent user orders and favorite dish preferences ("your usual").',
     schema: GetOrderHistoryInputSchema,
+    outputSchema: GetOrderHistoryOutputSchema,
+  },
+  {
+    name: 'get_suggestions',
+    required: false,
+    description:
+      'Supplementary helper: suggest safe dishes tailored to IST meal time and live weather for the user city.',
+    schema: GetSuggestionsInputSchema,
+    outputSchema: GetSuggestionsOutputSchema,
   },
 ] as const;
 
@@ -258,6 +333,7 @@ export function registerTwiggyTools(server: McpServer, resolveUser: ResolveUserF
       title: 'Search Restaurants',
       description: TOOL_METADATA[0].description,
       inputSchema: SearchRestaurantsInputSchema,
+      outputSchema: SearchRestaurantsOutputSchema,
     },
     wrap(runSearchRestaurants),
   );
@@ -268,6 +344,7 @@ export function registerTwiggyTools(server: McpServer, resolveUser: ResolveUserF
       title: 'Get Restaurant Menu',
       description: TOOL_METADATA[1].description,
       inputSchema: GetMenuInputSchema,
+      outputSchema: GetMenuOutputSchema,
     },
     wrap(runGetMenu),
   );
@@ -278,6 +355,7 @@ export function registerTwiggyTools(server: McpServer, resolveUser: ResolveUserF
       title: 'Add Dish to Cart',
       description: TOOL_METADATA[2].description,
       inputSchema: AddToCartInputSchema,
+      outputSchema: AddToCartOutputSchema,
     },
     wrap(runAddToCart),
   );
@@ -288,6 +366,7 @@ export function registerTwiggyTools(server: McpServer, resolveUser: ResolveUserF
       title: 'View Cart',
       description: TOOL_METADATA[3].description,
       inputSchema: ViewCartInputSchema,
+      outputSchema: ViewCartOutputSchema,
     },
     wrap((ctx) => runViewCart(ctx)),
   );
@@ -298,6 +377,7 @@ export function registerTwiggyTools(server: McpServer, resolveUser: ResolveUserF
       title: 'Preview Order',
       description: TOOL_METADATA[4].description,
       inputSchema: PreviewOrderInputSchema,
+      outputSchema: PreviewOrderOutputSchema,
     },
     wrap((ctx) => runPreviewOrder(ctx)),
   );
@@ -308,6 +388,7 @@ export function registerTwiggyTools(server: McpServer, resolveUser: ResolveUserF
       title: 'Place Order',
       description: TOOL_METADATA[5].description,
       inputSchema: PlaceOrderInputSchema,
+      outputSchema: PlaceOrderOutputSchema,
     },
     wrap(runPlaceOrder),
   );
@@ -318,6 +399,7 @@ export function registerTwiggyTools(server: McpServer, resolveUser: ResolveUserF
       title: 'Track Order',
       description: TOOL_METADATA[6].description,
       inputSchema: TrackOrderInputSchema,
+      outputSchema: TrackOrderOutputSchema,
     },
     wrap(runTrackOrder),
   );
@@ -328,6 +410,7 @@ export function registerTwiggyTools(server: McpServer, resolveUser: ResolveUserF
       title: 'Cancel Order',
       description: TOOL_METADATA[7].description,
       inputSchema: CancelOrderInputSchema,
+      outputSchema: CancelOrderOutputSchema,
     },
     wrap(runCancelOrder),
   );
@@ -338,6 +421,7 @@ export function registerTwiggyTools(server: McpServer, resolveUser: ResolveUserF
       title: 'Update Cart Item',
       description: TOOL_METADATA[8].description,
       inputSchema: UpdateCartItemInputSchema,
+      outputSchema: ViewCartOutputSchema,
     },
     wrap(runUpdateCartItem),
   );
@@ -348,6 +432,7 @@ export function registerTwiggyTools(server: McpServer, resolveUser: ResolveUserF
       title: 'Remove Cart Item',
       description: TOOL_METADATA[9].description,
       inputSchema: RemoveFromCartInputSchema,
+      outputSchema: ViewCartOutputSchema,
     },
     wrap(runRemoveFromCart),
   );
@@ -358,7 +443,19 @@ export function registerTwiggyTools(server: McpServer, resolveUser: ResolveUserF
       title: 'Get Order History',
       description: TOOL_METADATA[10].description,
       inputSchema: GetOrderHistoryInputSchema,
+      outputSchema: GetOrderHistoryOutputSchema,
     },
     wrap(runGetOrderHistory),
+  );
+
+  server.registerTool(
+    'get_suggestions',
+    {
+      title: 'Get Context Suggestions',
+      description: TOOL_METADATA[11].description,
+      inputSchema: GetSuggestionsInputSchema,
+      outputSchema: GetSuggestionsOutputSchema,
+    },
+    wrap(runGetSuggestions),
   );
 }

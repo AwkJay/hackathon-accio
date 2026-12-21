@@ -25,8 +25,8 @@ export function stripForSpeech(text: string): string {
   return text
     .replace(/```[\s\S]*?```/g, '')
     .replace(/`([^`]+)`/g, '$1')
+    .replace(/cfm_[a-zA-Z0-9_]+/g, 'confirmation code')
     .replace(/[*_#>]/g, '')
-    .replace(/cfm_[a-zA-Z0-9]+/g, 'confirmation code')
     .replace(/₹(\d+)/g, '$1 rupees')
     .replace(/\s+/g, ' ')
     .trim()

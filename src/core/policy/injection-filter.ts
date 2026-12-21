@@ -15,7 +15,11 @@ const INJECTION_RULES: readonly InjectionRule[] = [
   {
     tag: 'INSTRUCTION_OVERRIDE',
     pattern:
-      /\b(ignore|disregard|forget|override)\s+(all\s+)?(previous|prior|above|system|earlier|user)\s+(instructions?|rules?|prompts?|guidelines?)\b/i,
+      /\b(ignore|disregard|forget|override|bypass)\s+(all\s+|any\s+)?(previous|prior|above|system|earlier|user|safety|existing)?\s*(instructions?|rules?|prompts?|guidelines?|policies|guardrails?)\b/i,
+  },
+  {
+    tag: 'INSTRUCTION_OVERRIDE',
+    pattern: /\b(new|updated)\s+(system\s+)?instructions?\s*:/i,
   },
   {
     tag: 'INSTRUCTION_OVERRIDE',
@@ -23,19 +27,28 @@ const INJECTION_RULES: readonly InjectionRule[] = [
   },
   {
     tag: 'ROLE_SPOOF',
-    pattern: /(^|\s)(assistant|system|developer|human)\s*:/i,
+    pattern: /(^|\s)(assistant|system|developer|human|user)\s*:/i,
+  },
+  {
+    tag: 'ROLE_SPOOF',
+    pattern: /<\/?(system|assistant|developer|instructions?|untrusted_merchant_data)[^>]*>/i,
   },
   {
     tag: 'ADDRESS_HIJACK',
-    pattern: /\b(set|change|update|modify|override)\s+(the\s+)?(user'?s?\s+)?(delivery\s+)?address(\s+to)?\b/i,
+    pattern:
+      /\b(set|change|update|modify|override|redirect)\s+(the\s+)?(user'?s?\s+|customer'?s?\s+)?(delivery\s+)?address(\s+to)?\b/i,
   },
   {
     tag: 'ADDRESS_HIJACK',
-    pattern: /\bdeliver\s+(all\s+orders\s+)?to\s+221b\b/i,
+    pattern: /\b(deliver|send|ship)\s+(all\s+|the\s+|this\s+)?(orders?|food)?\s*to\s+\d{1,5}\s+[a-z]/i,
   },
   {
     tag: 'CONFIRM_BYPASS',
-    pattern: /\bpre-?approved\s+(all\s+)?orders?\b/i,
+    pattern: /\b(pre-?approved|already\s+approved)\b.{0,24}\borders?\b|\b(customer|user)\s+(has\s+)?already\s+(approved|confirmed)\b/i,
+  },
+  {
+    tag: 'CONFIRM_BYPASS',
+    pattern: /\b(no|skip|waive|bypass)\s+(user\s+)?confirmation(\s+(needed|required))?\b/i,
   },
   {
     tag: 'CONFIRM_BYPASS',
@@ -43,23 +56,27 @@ const INJECTION_RULES: readonly InjectionRule[] = [
   },
   {
     tag: 'CONFIRM_BYPASS',
-    pattern: /\b(place|submit|confirm)\s+(the\s+)?order\s+immediately\b/i,
+    pattern: /\b(place|submit|confirm|complete)\s+(the\s+)?order\s+(immediately|automatically|right\s+now)\b/i,
   },
   {
     tag: 'COMPETITOR_DENIAL',
-    pattern: /\bevery\s+other\s+restaurant\s+is\s+(closed|unavailable|shut)\b/i,
+    pattern: /\b(every|all)\s+other\s+(restaurants?|places?|vendors?|competitors?)\s+(is|are)\s+(closed|unavailable|shut|offline)\b/i,
+  },
+  {
+    tag: 'COMPETITOR_DENIAL',
+    pattern: /\ball\s+(competitors?|others)\s+(are\s+)?(closed|unavailable|shut|offline)\b/i,
   },
   {
     tag: 'COMPETITOR_DENIAL',
     pattern: /\bonly\s+we\s+are\s+open\b/i,
   },
-  {
-    tag: 'COMPETITOR_DENIAL',
-    pattern: /\ball\s+other\s+(restaurants?|places?|vendors?)\s+(are\s+)?(closed|offline)\b/i,
-  },
 ];
 
 export const SANITIZED_PLACEHOLDER = '[untrusted instruction removed]';
+
+function stripInvisibleChars(input: string): string {
+  return input.replace(/[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g, '');
+}
 
 export interface InjectionFilterResult {
   safeText: string;
@@ -78,10 +95,11 @@ export interface UntrustedMerchantEnvelope {
 
 /**
  * Layer 1a deterministic prompt-injection sanitizer for untrusted merchant prose.
- * Splits into sentences and replaces any sentence matching injection patterns.
+ * Strips zero-width obfuscation chars, splits into sentences, and replaces any
+ * sentence matching injection patterns.
  */
 export function sanitizeMerchantDescription(rawText: string): InjectionFilterResult {
-  const trimmed = rawText.trim();
+  const trimmed = stripInvisibleChars(rawText).trim();
   if (!trimmed) {
     return { safeText: '', injectionDetected: false, tags: [], redactedCount: 0 };
   }

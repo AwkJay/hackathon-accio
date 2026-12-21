@@ -8,7 +8,8 @@ function main() {
     name: tool.name,
     required: tool.required,
     description: tool.description,
-    input_schema: z.toJSONSchema(tool.schema),
+    input_schema: z.toJSONSchema(tool.schema, { io: 'input' }),
+    output_schema: z.toJSONSchema(tool.outputSchema),
   }));
 
   const outPath = path.resolve(process.cwd(), 'docs/mcp-tools.json');

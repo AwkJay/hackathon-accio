@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { normalizeAllergens } from '@/core/policy/normalize';
 import { getDb } from '@/db/client';
 import { getOptionalAuth } from '@/lib/auth-guard';
 import { handleRouteError } from '@/lib/http';
@@ -23,19 +24,23 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const cityParam = searchParams.get('city') ?? undefined;
     const excludeParam = searchParams.get('exclude_allergens');
+    const extraAllergens = excludeParam
+      ? normalizeAllergens(excludeParam.split(',').filter(Boolean))
+      : [];
+    // Security: NEVER let query param overwrite/remove authenticated user's profile allergens — always union!
     const userCtx = auth
       ? {
           city: auth.user.city,
           lat: auth.user.lat,
           lng: auth.user.lng,
           diet: auth.user.diet,
-          allergens: excludeParam
-            ? excludeParam.split(',').filter(Boolean)
-            : auth.user.allergens,
+          allergens: Array.from(
+            new Set([...normalizeAllergens(auth.user.allergens), ...extraAllergens]),
+          ).sort(),
         }
       : {
           ...defaultCatalogContext(cityParam ?? 'Bengaluru'),
-          allergens: excludeParam ? excludeParam.split(',').filter(Boolean) : [],
+          allergens: extraAllergens,
         };
 
     const sortRaw = searchParams.get('sort');
@@ -61,8 +66,8 @@ export async function GET(req: Request) {
         include_closed: searchParams.get('open_only') !== 'true' && searchParams.get('include_closed') === 'true',
         safe_only: searchParams.get('safe_only') !== 'false',
         sort,
-        limit: parseNum(searchParams.get('limit')) ?? 25,
-        offset: parseNum(searchParams.get('offset')) ?? 0,
+        limit: Math.min(50, Math.max(1, Math.floor(parseNum(searchParams.get('limit')) ?? 25))),
+        offset: Math.max(0, Math.floor(parseNum(searchParams.get('offset')) ?? 0)),
       },
       userCtx,
     );

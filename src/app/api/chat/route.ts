@@ -1,12 +1,13 @@
 import {
   convertToModelMessages,
+  createUIMessageStream,
   createUIMessageStreamResponse,
   isStepCount,
   streamText,
   toUIMessageStream,
   type UIMessage,
 } from 'ai';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
 import { evaluatePlaceOrderStageLock, type ConfirmationStage } from '@/agent/confirmation-lock';
 import { evaluateTurnDecisions } from '@/agent/decision-gate';
@@ -19,13 +20,16 @@ import {
 } from '@/agent/model';
 import { buildGenieInstructions } from '@/agent/prompt';
 import { buildGenieToolSet } from '@/agent/tool-adapter';
+import { DomainError } from '@/core/errors';
 import { getDb } from '@/db/client';
 import { confirmations, chatMessages, chatThreads } from '@/db/schema';
 import { runPlaceOrder } from '@/mcp/register-tools';
 import { requireAuth } from '@/lib/auth-guard';
 import { generateId } from '@/lib/crypto';
-import { handleRouteError } from '@/lib/http';
+import { handleRouteError, readJsonBody } from '@/lib/http';
+import { checkRateLimit } from '@/lib/rate-limit';
 import { getCartDto } from '@/services/cart.service';
+import { getCityContext } from '@/services/context.service';
 import { getUserPreferences } from '@/services/preferences.service';
 
 export const runtime = 'nodejs';
@@ -60,7 +64,16 @@ function extractLatestUserText(messages: UIMessage[]): string {
 export async function POST(req: Request) {
   try {
     const auth = await requireAuth(req);
-    const body = (await req.json()) as ChatRequestBody;
+    const limit = checkRateLimit(`chat:${auth.user.id}`, { limit: 30, windowMs: 60_000 });
+    if (!limit.allowed) {
+      throw new DomainError({
+        code: 'RATE_LIMITED',
+        httpStatus: 429,
+        message: 'Too many chat turns. Please wait a moment.',
+        details: { retry_after_ms: limit.resetMs },
+      });
+    }
+    const body = (await readJsonBody(req)) as ChatRequestBody;
     const db = await getDb();
 
     // Ensure thread exists and belongs to current user
@@ -97,24 +110,51 @@ export async function POST(req: Request) {
       const [cfmRow] = await db
         .select()
         .from(confirmations)
-        .where(eq(confirmations.id, body.confirmation_id.trim()));
-      const serverTotalInr = cfmRow?.totalInr ?? 0;
+        .where(
+          and(
+            eq(confirmations.id, body.confirmation_id.trim()),
+            eq(confirmations.userId, auth.user.id),
+          ),
+        );
+      if (!cfmRow) {
+        return NextResponse.json(
+          {
+            threadId,
+            result: {
+              error: true,
+              code: 'CONFIRMATION_INVALID',
+              message: 'Invalid confirmation_id. Call preview_order to obtain a valid token.',
+            },
+          },
+          { status: 400 },
+        );
+      }
+      const serverTotalInr = cfmRow.totalInr;
       const requiresHighValue =
-        Boolean(cfmRow?.requiresHighValueConfirm) || serverTotalInr > 2000;
+        Boolean(cfmRow.requiresHighValueConfirm) || serverTotalInr > 2000;
+      const exactAckMatches = body.acknowledged_total_inr === serverTotalInr;
+      const currentStage: ConfirmationStage =
+        threadRow?.confirmationStage === 'AWAITING_HIGH_VALUE_ACK' &&
+        threadRow.activeConfirmationId === cfmRow.id
+          ? 'AWAITING_HIGH_VALUE_ACK'
+          : ((threadRow?.confirmationStage === 'AWAITING_HIGH_VALUE_ACK'
+              ? 'AWAITING_FIRST_YES'
+              : threadRow?.confirmationStage ?? 'NONE') as ConfirmationStage);
+
       const stageDecision = evaluatePlaceOrderStageLock({
-        userText: `Confirmed order ${body.confirmation_id}`,
+        userText: `Confirmed order ${cfmRow.id}`,
         isStructuredButtonConfirm: true,
         requiresHighValue,
-        currentStage: (threadRow?.confirmationStage ?? 'NONE') as ConfirmationStage,
+        currentStage,
         serverTotalInr,
-        requestedHighValueConfirmed: Boolean(body.acknowledged_total_inr),
+        requestedHighValueConfirmed: requiresHighValue ? exactAckMatches : false,
       });
       if (!stageDecision.allowPlaceOrder) {
         await db
           .update(chatThreads)
           .set({
             confirmationStage: stageDecision.nextStage,
-            activeConfirmationId: cfmRow?.id ?? null,
+            activeConfirmationId: cfmRow.id,
             updatedAt: new Date(),
           })
           .where(eq(chatThreads.id, threadId));
@@ -127,7 +167,7 @@ export async function POST(req: Request) {
                 ? 'HIGH_VALUE_CONFIRMATION_REQUIRED'
                 : 'CONFIRMATION_REQUIRED',
               message: stageDecision.reason,
-              confirmation_id: body.confirmation_id,
+              confirmation_id: cfmRow.id,
               total_inr: serverTotalInr,
               next_stage: stageDecision.nextStage,
             },
@@ -138,11 +178,9 @@ export async function POST(req: Request) {
       const order = await runPlaceOrder(
         { user: auth.user, source: 'genie' },
         {
-          confirmation_id: body.confirmation_id,
-          high_value_confirmed: stageDecision.forceHighValueConfirmed,
-          acknowledged_total_inr: stageDecision.forceHighValueConfirmed
-            ? serverTotalInr
-            : body.acknowledged_total_inr,
+          confirmation_id: cfmRow.id,
+          high_value_confirmed: requiresHighValue ? exactAckMatches : false,
+          acknowledged_total_inr: body.acknowledged_total_inr,
         },
       );
       await db
@@ -169,9 +207,10 @@ export async function POST(req: Request) {
       );
     }
 
-    const [cart, prefs] = await Promise.all([
+    const [cart, prefs, cityCtx] = await Promise.all([
       getCartDto(db, auth.user),
       getUserPreferences(db, auth.user.id),
+      getCityContext(auth.user.city),
     ]);
 
     const cartSummaryText =
@@ -200,6 +239,7 @@ export async function POST(req: Request) {
       user: auth.user,
       cartSummaryText,
       preferencesSummaryText,
+      contextBannerText: cityCtx.bannerText,
     });
 
     const tools = buildGenieToolSet({
@@ -248,21 +288,82 @@ export async function POST(req: Request) {
       };
     };
 
-    let active;
-    try {
-      active = runWithModel(false);
-    } catch (err) {
-      if (isRetryableModelError(err)) {
-        active = runWithModel(true);
-      } else {
-        throw err;
-      }
-    }
+    // Real async fallback:
+    // - Buffers start/start-step chunks until first real content delta so retries never duplicate start events.
+    // - Supplies `onError` to `toUIMessageStream` because AI SDK v7 otherwise redacts errors to "An error occurred.",
+    //   which would hide retryable 429/503/timeout failures from `isRetryableModelError()`.
+    const uiStream = createUIMessageStream({
+      execute: async ({ writer }) => {
+        const attempts: Array<boolean> = [false, true];
+        for (const useFallback of attempts) {
+          let emittedOutput = false;
+          let retryWithFallback = false;
+          let rawStreamError: unknown = null;
+          const bufferedStartChunks: Array<Parameters<typeof writer.write>[0]> = [];
 
-    const uiStream = toUIMessageStream({ stream: active.result.stream });
+          try {
+            const active = runWithModel(useFallback);
+            const stream = toUIMessageStream({
+              stream: active.result.stream,
+              onError: (err) => {
+                rawStreamError = err;
+                return err instanceof Error ? err.message : String(err);
+              },
+            });
+            const reader = stream.getReader();
+            try {
+              for (;;) {
+                const { done, value: chunk } = await reader.read();
+                if (done) break;
+                if (chunk.type === 'error') {
+                  const reason = rawStreamError ?? chunk.errorText;
+                  if (!useFallback && !emittedOutput && isRetryableModelError(reason)) {
+                    retryWithFallback = true;
+                    await reader.cancel().catch(() => {});
+                    break;
+                  }
+                  for (const b of bufferedStartChunks) writer.write(b);
+                  bufferedStartChunks.length = 0;
+                  writer.write(chunk);
+                  return;
+                }
+                if (!emittedOutput && (chunk.type === 'start' || chunk.type === 'start-step')) {
+                  bufferedStartChunks.push(chunk);
+                  continue;
+                }
+                if (
+                  chunk.type === 'text-delta' ||
+                  chunk.type === 'tool-input-start' ||
+                  chunk.type === 'tool-output-available'
+                ) {
+                  emittedOutput = true;
+                }
+                if (bufferedStartChunks.length > 0) {
+                  for (const b of bufferedStartChunks) writer.write(b);
+                  bufferedStartChunks.length = 0;
+                }
+                writer.write(chunk);
+              }
+            } finally {
+              reader.releaseLock();
+            }
+            if (!retryWithFallback) {
+              for (const b of bufferedStartChunks) writer.write(b);
+              return;
+            }
+          } catch (err) {
+            if (!useFallback && !emittedOutput && isRetryableModelError(err)) {
+              continue;
+            }
+            throw err;
+          }
+        }
+      },
+    });
+
     const response = createUIMessageStreamResponse({ stream: uiStream });
     response.headers.set('X-Twiggy-Thread-Id', threadId);
-    response.headers.set('X-Twiggy-Model', active.modelId || PRIMARY_GENIE_MODEL);
+    response.headers.set('X-Twiggy-Model', PRIMARY_GENIE_MODEL);
     response.headers.set('X-Twiggy-Fallback-Model', FALLBACK_GENIE_MODEL);
     if (decisions.confirm || decisions.ambiguous || decisions.injection) {
       response.headers.set(

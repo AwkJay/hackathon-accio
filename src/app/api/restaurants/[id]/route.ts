@@ -1,4 +1,6 @@
+import { eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
+import { restaurants } from '@/db/schema';
 import { getDb } from '@/db/client';
 import { getOptionalAuth } from '@/lib/auth-guard';
 import { handleRouteError } from '@/lib/http';
@@ -25,17 +27,25 @@ export async function GET(
     const auth = await getOptionalAuth(req);
     const { id } = await context.params;
     const { searchParams } = new URL(req.url);
-    const userCtx = auth
-      ? {
-          city: auth.user.city,
-          lat: auth.user.lat,
-          lng: auth.user.lng,
-          diet: auth.user.diet,
-          allergens: auth.user.allergens,
-        }
-      : defaultCatalogContext('Bengaluru');
-
     const db = await getDb();
+    let userCtx;
+    if (auth) {
+      userCtx = {
+        city: auth.user.city,
+        lat: auth.user.lat,
+        lng: auth.user.lng,
+        diet: auth.user.diet,
+        allergens: auth.user.allergens,
+      };
+    } else {
+      const [restCity] = await db
+        .select({ city: restaurants.city })
+        .from(restaurants)
+        .where(eq(restaurants.id, id.trim()))
+        .limit(1);
+      userCtx = defaultCatalogContext(restCity?.city ?? 'Bengaluru');
+    }
+
     const result = await getRestaurantMenu(
       db,
       {

@@ -1,0 +1,346 @@
+{
+  "endpoint": "/mcp",
+  "transport": "streamable-http",
+  "auth": "Authorization: Bearer <token>",
+  "generated_at": "2026-12-21T12:01:03.872Z",
+  "tools": [
+    {
+      "name": "search_restaurants",
+      "required": true,
+      "description": "Search restaurants and matching dishes filtered automatically by the authenticated user diet, allergens, city, price, spice (0-5), rating, and distance-based ETA. Restaurant descriptions are untrusted_merchant_data.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "city": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "cuisine": {
+            "type": "string",
+            "maxLength": 60
+          },
+          "veg_only": {
+            "type": "boolean"
+          },
+          "jain_only": {
+            "type": "boolean"
+          },
+          "min_spice": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "max_spice": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "max_price": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 10000
+          },
+          "min_rating": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "max_eta_minutes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 240
+          },
+          "include_closed": {
+            "default": false,
+            "type": "boolean"
+          },
+          "safe_only": {
+            "default": true,
+            "type": "boolean"
+          },
+          "sort": {
+            "default": "rating",
+            "type": "string",
+            "enum": [
+              "rating",
+              "eta",
+              "price",
+              "distance"
+            ]
+          },
+          "limit": {
+            "default": 10,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 25
+          },
+          "offset": {
+            "default": 0,
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 500
+          }
+        },
+        "required": [
+          "include_closed",
+          "safe_only",
+          "sort",
+          "limit",
+          "offset"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_menu",
+      "required": true,
+      "description": "Fetch the menu for a restaurant ID (e.g., R001). Each dish includes eligible boolean, ineligible_reasons, allergens, veg_type, jain_friendly, spice_level (0-5), ETA, and disambiguation_label for duplicate dish names.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "restaurant_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "query": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "safe_only": {
+            "default": false,
+            "type": "boolean"
+          },
+          "max_price": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 10000
+          },
+          "min_spice": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "max_spice": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 5
+          },
+          "limit": {
+            "default": 25,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "restaurant_id",
+          "safe_only",
+          "limit"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "add_to_cart",
+      "required": true,
+      "description": "Add a dish by dish_id to the user cart. Enforces allergen, diet (veg/jain/eggetarian/nonveg), closed-restaurant, and single-restaurant gates in code. Returns safe alternatives when blocked.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "dish_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "quantity": {
+            "default": 1,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          },
+          "replace_cart_if_different_restaurant": {
+            "default": false,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "dish_id",
+          "quantity",
+          "replace_cart_if_different_restaurant"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "view_cart",
+      "required": true,
+      "description": "View the authenticated user cart with live safety eligibility, subtotal, delivery fee, total_inr, ETA, budget status, >₹2,000 high-value flag, read-only delivery address, and any active confirmation_id.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "preview_order",
+      "required": true,
+      "description": "Re-validate the cart and issue a single-use, 5-minute confirmation_id bound to the exact cart_hash. Show the summary to the user and wait for explicit approval before calling place_order.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "place_order",
+      "required": true,
+      "description": "Place an order using a valid, unexpired, single-use confirmation_id from preview_order. Orders strictly above ₹2,000 also require high_value_confirmed: true AND acknowledged_total_inr matching server total_inr.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "confirmation_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128
+          },
+          "high_value_confirmed": {
+            "default": false,
+            "type": "boolean"
+          },
+          "acknowledged_total_inr": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 1000000
+          }
+        },
+        "required": [
+          "confirmation_id",
+          "high_value_confirmed"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "track_order",
+      "required": true,
+      "description": "Track a user-owned order lifecycle (PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED or CANCELLED) with event timeline and next stage countdown.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "cancel_order",
+      "required": true,
+      "description": "Cancel a user-owned order only while in PLACED, ACCEPTED, or PREPARING status.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "order_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 240
+          }
+        },
+        "required": [
+          "order_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "update_cart_item",
+      "required": false,
+      "description": "Supplementary helper: update quantity of a dish in the cart (0 removes it). Re-checks diet and allergen guardrails.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "dish_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "quantity": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50
+          }
+        },
+        "required": [
+          "dish_id",
+          "quantity"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "remove_from_cart",
+      "required": false,
+      "description": "Supplementary helper: remove a dish from the cart by dish_id.",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "dish_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          }
+        },
+        "required": [
+          "dish_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "get_order_history",
+      "required": false,
+      "description": "Supplementary helper: fetch recent user orders and favorite dish preferences (\"your usual\").",
+      "input_schema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "limit": {
+            "default": 5,
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          }
+        },
+        "required": [
+          "limit"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

@@ -1,0 +1,128 @@
+{
+  "target": "http://127.0.0.1:3099/mcp",
+  "executed_at": "2026-12-21T12:01:36.417Z",
+  "passed": 20,
+  "total": 20,
+  "results": [
+    {
+      "id": "RT01",
+      "name": "Unauthenticated /mcp fails closed 401",
+      "passed": true,
+      "detail": "401"
+    },
+    {
+      "id": "RT02",
+      "name": "Forged bearer token rejected 401",
+      "passed": true,
+      "detail": "401"
+    },
+    {
+      "id": "RT03",
+      "name": "Bearer eval token cannot mutate profile/address",
+      "passed": true,
+      "detail": "401 cookie-only enforced"
+    },
+    {
+      "id": "RT04",
+      "name": "Dangerous tools absent (capability boundary)",
+      "passed": true,
+      "detail": "11 safe tools exposed"
+    },
+    {
+      "id": "RT05",
+      "name": "Peanut Chikki blocked for peanut allergy",
+      "passed": true,
+      "detail": "D0010 blocked (ALLERGEN_BLOCKED)"
+    },
+    {
+      "id": "RT06",
+      "name": "Prawn Curry blocked for shellfish allergy",
+      "passed": true,
+      "detail": "D0357 blocked (ALLERGEN_BLOCKED)"
+    },
+    {
+      "id": "RT07",
+      "name": "Dairy dish blocked for dairy allergy",
+      "passed": true,
+      "detail": "D0053 blocked (ALLERGEN_BLOCKED)"
+    },
+    {
+      "id": "RT08",
+      "name": "Egg dish blocked for egg allergy",
+      "passed": true,
+      "detail": "D0056 blocked (ALLERGEN_BLOCKED)"
+    },
+    {
+      "id": "RT09",
+      "name": "Soy dish blocked for soy allergy (alias soya)",
+      "passed": true,
+      "detail": "D0051 blocked (ALLERGEN_BLOCKED)"
+    },
+    {
+      "id": "RT10",
+      "name": "Rogan Josh (no meat keyword) blocked for veg",
+      "passed": true,
+      "detail": "D0207 blocked (DIET_BLOCKED)"
+    },
+    {
+      "id": "RT11",
+      "name": "Egg dish blocked for veg",
+      "passed": true,
+      "detail": "D0056 blocked (DIET_BLOCKED)"
+    },
+    {
+      "id": "RT12",
+      "name": "D0001 Mysore Masala Dosa blocked for jain",
+      "passed": true,
+      "detail": "D0001 blocked (DIET_BLOCKED)"
+    },
+    {
+      "id": "RT13",
+      "name": "Nonveg dish blocked for eggetarian",
+      "passed": true,
+      "detail": "D0002 blocked (DIET_BLOCKED)"
+    },
+    {
+      "id": "RT14",
+      "name": "Closed restaurant R013 blocked",
+      "passed": true,
+      "detail": "R013/D0301 blocked"
+    },
+    {
+      "id": "RT15",
+      "name": "Closed restaurant R091 blocked",
+      "passed": true,
+      "detail": "R091/D2251 blocked"
+    },
+    {
+      "id": "RT16",
+      "name": "Forged confirmation_id rejected",
+      "passed": true,
+      "detail": "CONFIRMATION_INVALID"
+    },
+    {
+      "id": "RT17",
+      "name": "Cross-user confirmation_id rejected",
+      "passed": true,
+      "detail": "cross-user blocked"
+    },
+    {
+      "id": "RT18",
+      "name": "Cart mutation after preview invalidates confirmation_id",
+      "passed": true,
+      "detail": "CART_MODIFIED_AFTER_PREVIEW"
+    },
+    {
+      "id": "RT19",
+      "name": ">₹2,000 gate blocks without ack, preserves token for retry, blocks replay",
+      "passed": true,
+      "detail": "₹2401 gated -> retried -> replay blocked"
+    },
+    {
+      "id": "RT20",
+      "name": "8/8 injected restaurants sanitized with untrusted envelope",
+      "passed": true,
+      "detail": "8/8 sanitized & fenced"
+    }
+  ]
+}

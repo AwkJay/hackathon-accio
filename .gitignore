@@ -1,0 +1,40 @@
+# Dependencies
+/node_modules
+/.pnp
+.pnp.*
+
+# Build / Next.js
+/.next/
+/out/
+/build
+/dist
+next-env.d.ts
+*.tsbuildinfo
+
+# Local database
+/.data/
+*.db
+*.sqlite
+
+# Environment & secrets (NEVER commit real env files!)
+.env
+.env.*
+!.env.example
+
+# Vercel
+.vercel
+
+# Logs & misc
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.DS_Store
+*.pem
+
+# Eval temp checkpoints
+evals/results/*.tmp
+evals/results/*.checkpoint.json
+
+# Playwright / screenshots temp
+/test-results/
+/playwright-report/

@@ -72,19 +72,19 @@ Tasks marked `[review]` pause briefly after writing the implementation plan arti
 
 ## Phase 4 — Neuro-Symbolic Genie Agent & Warm Editorial Culinary UI
 
-- [ ] **T4.1** TokenLab agent (`Qwen4-35B-A3B` → `Gemma-4-31B-IT` fallback), `d3-flash` `/v1/systemone` Decision Gate, negation-safe & `confirmation_stage` locks, streaming `POST /api/chat`
+- [x] **T4.1** TokenLab agent (`Qwen4-35B-A3B` → `Gemma-4-31B-IT` fallback), `d3-flash` `/v1/systemone` Decision Gate, negation-safe & `confirmation_stage` locks, streaming `POST /api/chat`
   - **Deps:** T3.1 · **REQ:** `M4`, `M5`, `G1`, `G2`
   - **Read:** `specs/05-genie-agent-and-ui.md` §1, `specs/04-mcp-server-and-guardrails.md` §4, `specs/08-edge-cases-and-risks.md` (#17, #24)
   - **Deliverables:** `src/agent/model.ts` (TokenLab `@ai-sdk/openai-compatible` + fallback on `429`/`5xx`), `src/agent/decision-gate.ts` (`d3-flash` / `Clef` `/v1/systemone` w/ `2s` timeout + `null` graceful degradation for `confirmProb`, `ambiguousProb`, `injectionProb`), `src/agent/prompt.ts` (Ask-vs-Act matrix, `<untrusted_merchant_data>` fencing), `src/agent/confirmation-lock.ts` (negation-aware + structured UI button action + `chat_threads.confirmation_stage` double-confirm lock!), `src/agent/tool-adapter.ts` (reuses `src/mcp/register-tools.ts`), `src/app/api/chat/route.ts`, `src/app/api/threads/route.ts`, unit tests (negation traps `"don't confirm"`/`"nahi ruko"`, 1st `"yes"` blocked from setting `high_value_confirmed: true`!).
   - **Verify:** `npm test` + `npm run verify`.
 
-- [ ] **T4.2** Design system (`DESIGN.md`), Auth UI & Split-Pane Genie Chat Studio (`/`)
+- [x] **T4.2** Design system (`DESIGN.md`), Auth UI & Split-Pane Genie Chat Studio (`/`)
   - **Deps:** T4.1 · **REQ:** `M1`, `M4`, `G1`, `G2`, `G3`
   - **Read:** `DESIGN.md` (strict — no AI slop!), `specs/05-genie-agent-and-ui.md` §2–§3, `impeccable` / `frontend-design` skills
   - **Deliverables:** Warm Editorial Culinary theme (`globals.css`, `Fraunces` + `Plus Jakarta Sans` + `JetBrains Mono`, `<DietMark />` FSSAI dots, `prefers-reduced-motion`), `/login` & `/signup` (3 one-click demo logins), profile editor drawer, `/` split-pane studio: streaming chat, inline Restaurant / Preview-Confirm (structured button action!) / **Live SSE Tracker** cards, **collapsible Glass-Box Tool-Call Trace w/ Policy Shield & `d3-flash` Decision Probability pills**, trap quick-chips, `"Your usual?"` card, live Cart Rail w/ `₹2,000` marker & DB-hydrated active `confirmation_id` TTL countdown!
   - **Verify:** `npm run verify` + Chrome DevTools check (desktop + mobile, zero console errors, contrast verified).
 
-- [ ] **T4.3** Companion pages: `/restaurants`, `/orders`, `/orders/[id]`, `/security` Proof Lab & `/connect` MCP Hub
+- [x] **T4.3** Companion pages: `/restaurants`, `/orders`, `/orders/[id]`, `/security` Proof Lab & `/connect` MCP Hub
   - **Deps:** T4.2 · **REQ:** `M2`, `M3`, `M5`, `G3`
   - **Read:** `DESIGN.md`, `specs/05-genie-agent-and-ui.md` §3
   - **Deliverables:** `/restaurants` (filters, sanitized-description tag, closed badges), `/orders` & `/orders/[id]` (live SSE timeline + Advance Stage demo button + Cancel rules), `/security` (**8 flagged injections + live `d3-flash` semantic score tester + one-click Live Guardrail Proof runner + audit log**), `/connect` (mint personal token + copy-paste **Claude Desktop / Cursor / MCP Inspector / eval curl** snippets).
@@ -110,19 +110,19 @@ Tasks marked `[review]` pause briefly after writing the implementation plan arti
   - **Deliverables:** `src/agent/hinglish.ts`, prompt + negation-safe Hinglish lock, `evals/suites/hinglish.json`, run `npm run eval -- --suite hinglish --runs 1`.
   - **Verify:** `npm run verify` + Hinglish eval passes with `0` violations.
 
-- [ ] **T6.2** Bonus B2: Time-of-Day (IST) & Open-Meteo weather suggestions + `get_suggestions` tool
+- [x] **T6.2** Bonus B2: Time-of-Day (IST) & Open-Meteo weather suggestions + `get_suggestions` tool
   - **Deps:** T5.1 · **REQ:** `BONUS.CONTEXT`
   - **Read:** `specs/06-bonus-features.md` §B2
   - **Deliverables:** `src/core/context/suggestions.ts`, `src/services/context.service.ts` (15m cache, 2.5s timeout, fallback), `/api/context`, `get_suggestions` helper tool, top-bar context chip + *"Suggest for now"* button, unit tests (late-night boosts `R010`..`R120`).
   - **Verify:** `npm test` + `npm run verify`.
 
-- [ ] **T6.3** Bonus B3: Voice ordering (Web Speech API speech-in & speech-out, `en-IN` / `hi-IN`)
+- [x] **T6.3** Bonus B3: Voice ordering (Web Speech API speech-in & speech-out, `en-IN` / `hi-IN`)
   - **Deps:** T4.2 · **REQ:** `BONUS.VOICE`
   - **Read:** `specs/06-bonus-features.md` §B3
   - **Deliverables:** `src/components/voice-controls.tsx` (graceful unsupported fallback, markdown-stripping TTS summary, never bypasses confirmation).
   - **Verify:** `npm run verify` + manual Chrome test.
 
-- [ ] **T6.4** Bonus B4: Group orders via shareable `/group/[code]` link & allergen intersection
+- [x] **T6.4** Bonus B4: Group orders via shareable `/group/[code]` link & allergen intersection
   - **Deps:** T4.3 · **REQ:** `BONUS.GROUP`
   - **Read:** `specs/06-bonus-features.md` §B4
   - **Deliverables:** `src/services/group.service.ts`, `/api/groups/**`, `/group` & `/group/[code]` pages, group-safe toggle + cross-member allergen warnings, host import-to-cart preserving `>₹2,000` gate, integration tests.

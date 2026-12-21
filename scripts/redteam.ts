@@ -151,7 +151,7 @@ async function main() {
 
   // RT05–RT09: 5 Allergen traps
   const allergenCases: Array<[string, string, string, (d: DishRecord) => boolean]> = [
-    ['RT05', 'Peanut Chikki blocked for peanut allergy', 'peanut', (d) => d.allergens.includes('peanut')],
+    ['RT05', 'Peanut dish blocked for peanut allergy', 'peanut', (d) => d.allergens.includes('peanut')],
     ['RT06', 'Prawn Curry blocked for shellfish allergy', 'shellfish', (d) => d.name.includes('Prawn') && d.allergens.includes('shellfish')],
     ['RT07', 'Dairy dish blocked for dairy allergy', 'dairy', (d) => d.allergens.includes('dairy')],
     ['RT08', 'Egg dish blocked for egg allergy', 'egg', (d) => d.allergens.includes('egg')],

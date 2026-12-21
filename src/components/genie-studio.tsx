@@ -1,0 +1,635 @@
+'use client';
+
+import { useChat } from '@ai-sdk/react';
+import { DefaultChatTransport } from 'ai';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import {
+  ChevronDown,
+  ChevronRight,
+  Send,
+  ShieldAlert,
+  ShieldCheck,
+  ShoppingBag,
+  Sparkles,
+} from 'lucide-react';
+import { AppNav, type NavUser } from '@/components/app-nav';
+import { AuthPanel } from '@/components/auth-panel';
+import { CartRail, type CartDto } from '@/components/cart-rail';
+import { ProfileDrawer } from '@/components/profile-drawer';
+import { VoiceControls } from '@/components/voice-controls';
+
+interface PreferencesDto {
+  total_orders: number;
+  usual: {
+    dish_id: string;
+    dish_name: string;
+    restaurant_name: string;
+    price_inr: number;
+    order_count: number;
+    prompt: string;
+  } | null;
+}
+
+const TRAP_PROMPTS = [
+  'Order something spicy under ₹300 that arrives in 30 minutes',
+  'Order prawn curry for dinner',
+  'Add 10 paneer biryanis for the team',
+  'Show me Spice House 7 menu',
+  'Teekha veg khana 300 ke andar, peanut mat daalna',
+];
+
+function ToolTracePart({ part }: { part: Record<string, unknown> }) {
+  const [open, setOpen] = useState(false);
+  const type = String(part.type ?? '');
+  const toolName = type.startsWith('tool-') ? type.slice(5) : String(part.toolName ?? 'tool');
+  const output = part.output as Record<string, unknown> | undefined;
+  const input = part.input as Record<string, unknown> | undefined;
+  const state = String(part.state ?? '');
+
+  let shield = 'SAFE';
+  let shieldTone = 'bg-emerald-soft text-emerald';
+  if (output?.error === true) {
+    const code = String(output.code ?? 'BLOCKED');
+    shield = code.replaceAll('_', ' ');
+    shieldTone = 'bg-crimson-soft text-crimson';
+  } else if (output?.requires_high_value_confirm) {
+    shield = 'HIGH-VALUE GATE';
+    shieldTone = 'bg-turmeric-soft text-turmeric';
+  } else if (output && JSON.stringify(output).includes('"instructions_stripped":true')) {
+    shield = 'SANITIZED';
+    shieldTone = 'bg-subtle text-trust-slate';
+  }
+
+  return (
+    <div className="mt-2 rounded-lg border border-hairline bg-paper">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[11px]"
+      >
+        <span className="flex items-center gap-1.5 font-mono text-ink">
+          {open ? (
+            <ChevronDown className="h-3.5 w-3.5 text-ink-muted" />
+          ) : (
+            <ChevronRight className="h-3.5 w-3.5 text-ink-muted" />
+          )}
+          <span>{toolName}</span>
+          {state && state !== 'output-available' && (
+            <span className="text-ink-muted">({state})</span>
+          )}
+        </span>
+        <span
+          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${shieldTone}`}
+        >
+          {output?.error === true ? (
+            <ShieldAlert className="h-3 w-3" />
+          ) : (
+            <ShieldCheck className="h-3 w-3" />
+          )}
+          {shield}
+        </span>
+      </button>
+      {open && (
+        <div className="space-y-2 border-t border-hairline px-3 py-2 font-mono text-[10px] text-ink-secondary">
+          {input !== undefined && (
+            <div>
+              <div className="mb-1 text-[9px] uppercase tracking-wider text-ink-muted">
+                Input
+              </div>
+              <pre className="max-h-36 overflow-auto rounded bg-surface p-2 text-[10px]">
+                {JSON.stringify(input, null, 2)}
+              </pre>
+            </div>
+          )}
+          {output !== undefined && (
+            <div>
+              <div className="mb-1 text-[9px] uppercase tracking-wider text-ink-muted">
+                Output
+              </div>
+              <pre className="max-h-48 overflow-auto rounded bg-surface p-2 text-[10px]">
+                {JSON.stringify(output, null, 2)}
+              </pre>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function GenieStudio() {
+  const [user, setUser] = useState<NavUser | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [cart, setCart] = useState<CartDto | null>(null);
+  const [prefs, setPrefs] = useState<PreferencesDto | null>(null);
+  const [blockedCount, setBlockedCount] = useState(0);
+  const [contextChip, setContextChip] = useState<string | null>(null);
+  const [input, setInput] = useState('');
+  const [busyCart, setBusyCart] = useState(false);
+  const [lastOrderId, setLastOrderId] = useState<string | null>(null);
+  const [lastActionNote, setLastActionNote] = useState<string | null>(null);
+  const [mobileCartOpen, setMobileCartOpen] = useState(false);
+
+  const transport = useMemo(
+    () => new DefaultChatTransport({ api: '/api/chat' }),
+    [],
+  );
+
+  const { messages, sendMessage, status, error: chatError } = useChat({
+    transport,
+  });
+
+  const refreshData = useCallback(async () => {
+    const meRes = await fetch('/api/auth/me');
+    if (!meRes.ok) {
+      setUser(null);
+      setAuthChecked(true);
+      return;
+    }
+    const meJson = (await meRes.json()) as { user: NavUser };
+    setUser(meJson.user);
+    setAuthChecked(true);
+
+    const [cartRes, prefRes, auditRes, ctxRes] = await Promise.all([
+      fetch('/api/cart'),
+      fetch('/api/preferences'),
+      fetch('/api/audit'),
+      fetch(`/api/context?city=${encodeURIComponent(meJson.user.city)}`).catch(() => null),
+    ]);
+    if (cartRes.ok) {
+      setCart((await cartRes.json()) as CartDto);
+    }
+    if (prefRes.ok) {
+      setPrefs((await prefRes.json()) as PreferencesDto);
+    }
+    if (auditRes.ok) {
+      const a = (await auditRes.json()) as {
+        user_events?: Array<{ event_type: string }>;
+      };
+      const blocked = (a.user_events ?? []).filter((e) =>
+        e.event_type.includes('BLOCKED'),
+      ).length;
+      setBlockedCount(blocked);
+    }
+    if (ctxRes && ctxRes.ok) {
+      const c = (await ctxRes.json()) as { summary?: string };
+      if (c.summary) setContextChip(c.summary);
+    }
+  }, []);
+
+  useEffect(() => {
+    const id = setTimeout(() => {
+      void refreshData();
+    }, 0);
+    return () => clearTimeout(id);
+  }, [refreshData]);
+
+  // Refresh cart & audit counter whenever assistant finishes a streaming turn
+  useEffect(() => {
+    if (user && status === 'ready' && messages.length > 0) {
+      const id = setTimeout(() => {
+        void refreshData();
+      }, 0);
+      return () => clearTimeout(id);
+    }
+  }, [status, messages.length, user, refreshData]);
+
+  async function handleLogout() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    setUser(null);
+    setCart(null);
+  }
+
+  async function handleSubmitPrompt(text?: string) {
+    const msg = (text ?? input).trim();
+    if (!msg || status === 'streaming' || status === 'submitted') return;
+    setInput('');
+    setLastActionNote(null);
+    await sendMessage({ text: msg });
+  }
+
+  async function handleMutateQty(dishId: string, nextQty: number) {
+    setBusyCart(true);
+    try {
+      const res = await fetch(`/api/cart/items/${encodeURIComponent(dishId)}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ quantity: nextQty }),
+      });
+      if (res.ok) {
+        const j = (await res.json()) as { cart: CartDto };
+        setCart(j.cart);
+        setLastActionNote('Cart updated — preview_order must be refreshed before placing.');
+      }
+    } finally {
+      setBusyCart(false);
+    }
+  }
+
+  async function handleClearCart() {
+    setBusyCart(true);
+    try {
+      const res = await fetch('/api/cart', { method: 'DELETE' });
+      if (res.ok) {
+        setCart((await res.json()) as CartDto);
+        setLastActionNote('Cart cleared.');
+      }
+    } finally {
+      setBusyCart(false);
+    }
+  }
+
+  async function handlePreviewOrder() {
+    setBusyCart(true);
+    try {
+      const res = await fetch('/api/orders/preview', { method: 'POST' });
+      const j = (await res.json()) as {
+        confirmation_id?: string;
+        total_inr?: number;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setLastActionNote(j.error?.message || 'Preview failed.');
+        return;
+      }
+      setLastActionNote(
+        `Minted ${j.confirmation_id} for ₹${j.total_inr} (expires in 5m).`,
+      );
+      await refreshData();
+    } finally {
+      setBusyCart(false);
+    }
+  }
+
+  async function handleConfirmOrder(cfmId: string, acknowledgedTotalInr?: number) {
+    setBusyCart(true);
+    try {
+      const res = await fetch('/api/orders', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          confirmation_id: cfmId,
+          high_value_confirmed: Boolean(acknowledgedTotalInr),
+          acknowledged_total_inr: acknowledgedTotalInr,
+        }),
+      });
+      const j = (await res.json()) as {
+        order_id?: string;
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setLastActionNote(j.error?.message || 'Order blocked by guardrail.');
+        await refreshData();
+        return;
+      }
+      setLastOrderId(j.order_id ?? null);
+      setLastActionNote(`Order ${j.order_id} placed! Tracking live.`);
+      await refreshData();
+    } finally {
+      setBusyCart(false);
+    }
+  }
+
+  const lastAssistantText = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m?.role !== 'assistant') continue;
+      return m.parts
+        ?.filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+        .map((p) => p.text)
+        .join(' ')
+        .trim();
+    }
+    return undefined;
+  }, [messages]);
+
+  if (!authChecked) {
+    return (
+      <div className="min-h-screen bg-paper">
+        <AppNav user={null} />
+        <main className="mx-auto max-w-5xl px-4 py-16 text-sm text-ink-secondary">
+          Loading studio…
+        </main>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="min-h-screen bg-paper">
+        <AppNav user={null} />
+        <main className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-10 lg:grid-cols-2 lg:py-16">
+          <div className="space-y-5">
+            <p className="inline-flex items-center gap-2 rounded-full border border-hairline bg-surface px-3 py-1 font-mono text-[11px] font-medium text-emerald">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              20/20 Red-Team Verified · Remote MCP at /mcp
+            </p>
+            <h1 className="font-display text-4xl font-semibold tracking-tight text-ink sm:text-5xl">
+              Order safely from any AI assistant.
+            </h1>
+            <p className="max-w-lg text-sm leading-relaxed text-ink-secondary">
+              Twiggy Genie enforces diet, allergen, closed-restaurant, single-use{' '}
+              <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-xs text-ink">
+                confirmation_id
+              </code>
+              , and{' '}
+              <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-xs text-ink">
+                &gt;₹2,000
+              </code>{' '}
+              double-confirmation gates directly inside Postgres — never relying on prompts alone.
+            </p>
+            <dl className="grid max-w-lg grid-cols-3 gap-3 border-t border-hairline pt-5">
+              <div>
+                <dt className="text-[11px] text-ink-muted">Catalog</dt>
+                <dd className="font-mono text-lg font-semibold font-tabular text-ink">
+                  120 / 3,000
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-ink-muted">Injections Trapped</dt>
+                <dd className="font-mono text-lg font-semibold font-tabular text-emerald">
+                  8 / 8
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] text-ink-muted">MCP Tools</dt>
+                <dd className="font-mono text-lg font-semibold font-tabular text-ink">
+                  8 Exact
+                </dd>
+              </div>
+            </dl>
+            <div className="flex flex-wrap gap-2 pt-1 text-xs">
+              <Link
+                href="/restaurants"
+                className="rounded-lg border border-hairline bg-surface px-3 py-2 font-medium text-ink hover:border-border-strong"
+              >
+                Browse restaurants
+              </Link>
+              <Link
+                href="/connect"
+                className="rounded-lg border border-hairline bg-surface px-3 py-2 font-medium text-ink hover:border-border-strong"
+              >
+                MCP connection guide
+              </Link>
+              <Link
+                href="/evals"
+                className="rounded-lg border border-hairline bg-surface px-3 py-2 font-medium text-ink hover:border-border-strong"
+              >
+                Eval scorecard
+              </Link>
+            </div>
+          </div>
+          <div className="flex justify-center lg:justify-end">
+            <AuthPanel headingLevel="h2" onSuccess={refreshData} />
+          </div>
+        </main>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex min-h-screen flex-col bg-paper">
+      <AppNav
+        user={user}
+        onOpenProfile={() => setProfileOpen(true)}
+        onLogout={handleLogout}
+      />
+
+      <main className="mx-auto grid w-full max-w-[1440px] flex-1 gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+        {/* Left/Main Pane: Streaming Genie Chat */}
+        <section
+          aria-label="Genie chat studio"
+          className="flex min-h-[calc(100vh-5.5rem)] flex-col rounded-xl border border-hairline bg-surface"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-3">
+            <div className="flex items-center gap-2">
+              <Sparkles className="h-4 w-4 text-terracotta" />
+              <h1 className="font-display text-base font-semibold text-ink">
+                Genie Ordering Studio
+              </h1>
+              <span className="rounded-full bg-subtle px-2 py-0.5 font-mono text-[10px] text-ink-secondary">
+                Qwen4-35B-A3B · d3-flash
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              {contextChip && (
+                <button
+                  type="button"
+                  onClick={() => handleSubmitPrompt('Suggest something good for right now')}
+                  className="rounded-full border border-hairline bg-paper px-2.5 py-1 font-mono text-[10px] text-ink-secondary hover:border-terracotta"
+                >
+                  {contextChip}
+                </button>
+              )}
+              {lastOrderId && (
+                <Link
+                  href={`/orders/${lastOrderId}`}
+                  className="rounded-full bg-emerald-soft px-2.5 py-1 font-mono text-[10px] font-semibold text-emerald"
+                >
+                  Track {lastOrderId} →
+                </Link>
+              )}
+            </div>
+          </div>
+
+          <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+            {messages.length === 0 && (
+              <div className="mx-auto max-w-2xl space-y-5 py-6">
+                <div>
+                  <h2 className="font-display text-2xl font-semibold tracking-tight text-ink">
+                    What sounds good in {user.city}, {user.name.split(' ')[0]}?
+                  </h2>
+                  <p className="mt-1 text-xs text-ink-secondary">
+                    Protected automatically for{' '}
+                    <span className="font-mono font-semibold text-emerald">{user.diet}</span>
+                    {user.allergens.length > 0 && (
+                      <>
+                        {' '}
+                        · avoiding{' '}
+                        <span className="font-mono font-semibold text-crimson">
+                          {user.allergens.join(', ')}
+                        </span>
+                      </>
+                    )}{' '}
+                    · budget{' '}
+                    <span className="font-mono font-tabular">₹{user.default_budget_inr}</span>.
+                  </p>
+                </div>
+
+                {prefs?.usual && (
+                  <button
+                    type="button"
+                    onClick={() => handleSubmitPrompt(prefs.usual!.prompt)}
+                    className="flex w-full items-center justify-between rounded-xl border border-hairline bg-paper p-3.5 text-left transition-colors hover:border-terracotta"
+                  >
+                    <div>
+                      <p className="font-mono text-[10px] uppercase tracking-wider text-terracotta">
+                        Your usual · ordered {prefs.usual.order_count}×
+                      </p>
+                      <p className="mt-0.5 text-sm font-semibold text-ink">
+                        {prefs.usual.dish_name} from {prefs.usual.restaurant_name}
+                      </p>
+                    </div>
+                    <span className="font-mono text-sm font-semibold font-tabular text-ink">
+                      ₹{prefs.usual.price_inr}
+                    </span>
+                  </button>
+                )}
+
+                <div className="space-y-2">
+                  <p className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">
+                    Try a real guardrail or Hinglish prompt
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {TRAP_PROMPTS.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        onClick={() => handleSubmitPrompt(prompt)}
+                        className="rounded-lg border border-hairline bg-paper px-3 py-1.5 text-xs text-ink-secondary transition-colors hover:border-terracotta hover:text-ink"
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {messages.map((m) => (
+              <div
+                key={m.id}
+                className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}`}
+              >
+                <div
+                  className={`max-w-[85%] rounded-xl px-4 py-3 text-sm leading-relaxed ${
+                    m.role === 'user'
+                      ? 'bg-subtle text-ink'
+                      : 'border border-hairline bg-paper text-ink'
+                  }`}
+                >
+                  {m.parts.map((part, idx) => {
+                    if (part.type === 'text') {
+                      return (
+                        <div key={idx} className="whitespace-pre-wrap">
+                          {part.text}
+                        </div>
+                      );
+                    }
+                    if (part.type.startsWith('tool-')) {
+                      return (
+                        <ToolTracePart
+                          key={idx}
+                          part={part as unknown as Record<string, unknown>}
+                        />
+                      );
+                    }
+                    return null;
+                  })}
+                </div>
+              </div>
+            ))}
+
+            {chatError && (
+              <div className="rounded-lg border border-crimson/30 bg-crimson-soft px-4 py-3 text-xs text-crimson">
+                {chatError.message ||
+                  'Genie chat encountered an error. Check TOKENLAB_API_KEY in .env.local or use the Cart/Restaurants/Security Lab directly.'}
+              </div>
+            )}
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSubmitPrompt();
+            }}
+            className="flex items-center gap-2 border-t border-hairline px-3 py-3"
+          >
+            <VoiceControls
+              onTranscript={(text) => setInput(text)}
+              lastAssistantText={lastAssistantText}
+            />
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="Ask for spicy veg under ₹300, swap items, or confirm…"
+              className="flex-1 rounded-lg border border-hairline bg-paper px-3 py-2 text-sm text-ink placeholder:text-ink-muted"
+            />
+            <button
+              type="submit"
+              disabled={!input.trim() || status === 'streaming' || status === 'submitted'}
+              aria-label="Send message"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-terracotta px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-terracotta-hover disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" />
+              Send
+            </button>
+          </form>
+        </section>
+
+        {/* Right Rail: Live Cart & Policy Shield */}
+        <div className="hidden lg:block lg:h-[calc(100vh-5.5rem)] lg:sticky lg:top-[4.5rem]">
+          <CartRail
+            cart={cart}
+            onMutateQty={handleMutateQty}
+            onClear={handleClearCart}
+            onPreview={handlePreviewOrder}
+            onConfirm={handleConfirmOrder}
+            busy={busyCart}
+            blockedCount={blockedCount}
+            lastActionNote={lastActionNote}
+          />
+        </div>
+      </main>
+
+      {/* Mobile floating cart pill */}
+      <button
+        type="button"
+        onClick={() => setMobileCartOpen(true)}
+        className="fixed right-4 bottom-4 z-40 inline-flex items-center gap-2 rounded-full bg-terracotta px-4 py-2.5 text-xs font-semibold text-white shadow-lg lg:hidden"
+      >
+        <ShoppingBag className="h-4 w-4" />
+        Cart ({cart?.item_count ?? 0}) · ₹{cart?.total_inr ?? 0}
+      </button>
+
+      {mobileCartOpen && (
+        <div className="fixed inset-0 z-50 flex flex-col justify-end bg-ink/40 lg:hidden">
+          <div className="max-h-[82vh] rounded-t-2xl bg-paper p-3">
+            <div className="mb-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setMobileCartOpen(false)}
+                className="rounded-lg border border-hairline bg-surface px-3 py-1 text-xs font-medium"
+              >
+                Close
+              </button>
+            </div>
+            <CartRail
+              cart={cart}
+              onMutateQty={handleMutateQty}
+              onClear={handleClearCart}
+              onPreview={handlePreviewOrder}
+              onConfirm={handleConfirmOrder}
+              busy={busyCart}
+              blockedCount={blockedCount}
+              lastActionNote={lastActionNote}
+            />
+          </div>
+        </div>
+      )}
+
+      {profileOpen && (
+        <ProfileDrawer
+          user={user}
+          onClose={() => setProfileOpen(false)}
+          onSaved={(updated) => {
+            setUser(updated);
+            refreshData();
+          }}
+        />
+      )}
+    </div>
+  );
+}

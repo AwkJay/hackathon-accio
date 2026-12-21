@@ -2,7 +2,7 @@
 
 import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   ChevronDown,
@@ -545,35 +545,66 @@ export function GenieStudio({
     return () => clearTimeout(id);
   }, [refreshData]);
 
-  // Refresh cart, audit counter, and detect placed order_id for inline SSE tracking
+  const lastPostTurnRefreshRef = useRef<string>('');
+  const userId = user?.id ?? null;
+
+  const refreshPostTurnState = useCallback(async () => {
+    const [cartRes, prefRes, auditRes] = await Promise.all([
+      fetch('/api/cart'),
+      fetch('/api/preferences'),
+      fetch('/api/audit'),
+    ]);
+    if (cartRes.ok) {
+      setCart((await cartRes.json()) as CartDto);
+    }
+    if (prefRes.ok) {
+      setPrefs((await prefRes.json()) as PreferencesDto);
+    }
+    if (auditRes.ok) {
+      const a = (await auditRes.json()) as {
+        user_events?: Array<{ event_type: string }>;
+      };
+      const blocked = (a.user_events ?? []).filter((e) =>
+        e.event_type.includes('BLOCKED'),
+      ).length;
+      setBlockedCount(blocked);
+    }
+  }, []);
+
+  // Refresh cart, audit counter, and detect placed order_id once per completed turn
   useEffect(() => {
-    if (user && status === 'ready' && messages.length > 0) {
-      const id = setTimeout(() => {
-        for (let i = messages.length - 1; i >= 0; i--) {
-          const msg = messages[i];
-          if (msg?.role !== 'assistant') continue;
-          for (const part of msg.parts ?? []) {
-            if (part.type === 'tool-place_order') {
-              const out = (part as unknown as { output?: { order_id?: string; error?: boolean } })
-                .output;
-              if (out?.order_id && !out.error) {
-                setLastOrderId(out.order_id);
-                break;
-              }
+    if (!userId || status !== 'ready' || messages.length === 0) return;
+    const lastMsg = messages[messages.length - 1];
+    const turnKey = `${userId}:${messages.length}:${lastMsg?.id ?? ''}`;
+    if (lastPostTurnRefreshRef.current === turnKey) return;
+    lastPostTurnRefreshRef.current = turnKey;
+
+    const id = setTimeout(() => {
+      for (let i = messages.length - 1; i >= 0; i--) {
+        const msg = messages[i];
+        if (msg?.role !== 'assistant') continue;
+        for (const part of msg.parts ?? []) {
+          if (part.type === 'tool-place_order') {
+            const out = (part as unknown as { output?: { order_id?: string; error?: boolean } })
+              .output;
+            if (out?.order_id && !out.error) {
+              setLastOrderId(out.order_id);
+              break;
             }
           }
         }
-        void refreshData();
-      }, 0);
-      return () => clearTimeout(id);
-    }
-  }, [status, messages, user, refreshData]);
+      }
+      void refreshPostTurnState();
+    }, 0);
+    return () => clearTimeout(id);
+  }, [status, messages, userId, refreshPostTurnState]);
 
   async function handleLogout() {
     await stop();
     await fetch('/api/auth/logout', { method: 'POST' });
     writeStoredThreadId(null);
     clearError();
+    lastPostTurnRefreshRef.current = '';
     setLastPrompt('');
     setMessages([]);
     setDecisions(null);
@@ -586,6 +617,7 @@ export function GenieStudio({
     void stop();
     writeStoredThreadId(null);
     clearError();
+    lastPostTurnRefreshRef.current = '';
     setLastPrompt('');
     setMessages([]);
     setDecisions(null);

@@ -40,10 +40,15 @@ function readJsonIfExists<T>(filePath: string): T | null {
 }
 
 export default async function EvalsPage() {
-  const cookieToken = await getSessionCookieToken();
-  const currentUser = cookieToken
-    ? await getUserBySessionToken(await getDb(), cookieToken)
-    : null;
+  let currentUser = null;
+  try {
+    const cookieToken = await getSessionCookieToken();
+    currentUser = cookieToken
+      ? await getUserBySessionToken(await getDb(), cookieToken)
+      : null;
+  } catch {
+    currentUser = null;
+  }
   const resultsDir = path.resolve(process.cwd(), 'evals/results');
   const redteam = readJsonIfExists<RedteamSnapshot>(
     path.join(resultsDir, 'latest_redteam.json'),

@@ -15,10 +15,15 @@ export const metadata: Metadata = {
 };
 
 export default async function PrivacyPage() {
-  const cookieToken = await getSessionCookieToken();
-  const user = cookieToken
-    ? await getUserBySessionToken(await getDb(), cookieToken)
-    : null;
+  let user = null;
+  try {
+    const cookieToken = await getSessionCookieToken();
+    user = cookieToken
+      ? await getUserBySessionToken(await getDb(), cookieToken)
+      : null;
+  } catch {
+    user = null;
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-paper">

@@ -51,8 +51,8 @@ export async function createDbContext(options?: {
     // Transaction pooler (:6543) requires prepare: false (ADR-007)
     const client = postgres(url, {
       prepare: false,
-      max: 5,
-      idle_timeout: 20,
+      max: 2,
+      idle_timeout: 10,
       connect_timeout: 10,
     });
     const db = drizzle(client, { schema }) as unknown as AppDatabase;

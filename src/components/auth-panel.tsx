@@ -145,6 +145,9 @@ export function AuthPanel({
             </button>
           ))}
         </div>
+        <p className="font-mono text-[10px] text-ink-muted">
+          Manual test credentials: priya@twiggy.demo · arjun@twiggy.demo · meera@twiggy.demo (password: TwiggyDemo!2026)
+        </p>
       </div>
 
       <form onSubmit={submitCredentials} className="mt-5 space-y-3 border-t border-hairline pt-4">

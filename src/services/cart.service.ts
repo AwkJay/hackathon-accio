@@ -11,6 +11,7 @@ import { DomainError } from '@/core/errors';
 import { calculateDeliveryFeeInr, estimateEta } from '@/core/eta/eta';
 import type { VegType } from '@/core/policy/normalize';
 import {
+  checkCityMatch,
   checkDishSafety,
   checkRestaurantOrderable,
   computeCartHash,
@@ -114,7 +115,9 @@ export async function getCartDto(
       spice_level: dish.spiceLevel,
       allergens: dish.allergens,
       prep_minutes: dish.prepMinutes,
-      eligible: safety.eligible && (restaurantDto?.is_open ?? true),
+      eligible:
+        safety.eligible &&
+        (restaurantDto ? restaurantDto.is_open && restaurantDto.city === user.city : true),
       ineligible_reasons: safety.reasons,
     };
   });
@@ -157,7 +160,8 @@ export async function getCartDto(
       : null;
 
   const allItemsEligible =
-    items.every((i) => i.eligible) && (restaurantDto ? restaurantDto.is_open : true);
+    items.every((i) => i.eligible) &&
+    (restaurantDto ? restaurantDto.is_open && restaurantDto.city === user.city : true);
 
   const activeConfirmation =
     activeCfm && currentHash && activeCfm.cartHash === currentHash && allItemsEligible
@@ -259,7 +263,7 @@ export async function addToCart(
     });
   }
 
-  // Gate 2: Diet & Allergen hard checks
+  // Gate 2: Diet & Allergen hard checks (always prioritized over city check so safety traps report ALLERGEN/DIET_BLOCKED)
   const safety = checkDishSafety(
     {
       id: dish.id,
@@ -299,6 +303,34 @@ export async function addToCart(
       httpStatus: 422,
       message: safety.reasons.join(' '),
       violatedConstraints: safety.violatedConstraints,
+      safeAlternatives,
+    });
+  }
+
+  // Gate 2b: Strict same-city delivery check
+  const cityCheck = checkCityMatch(rest, user.city);
+  if (!cityCheck.ok) {
+    const safeAlternatives = await findSafeAlternatives(db, user, {
+      preferCuisine: rest.cuisine,
+      excludeDishId: dish.id,
+    });
+    await logPolicyEvent(db, {
+      userId: user.id,
+      source,
+      eventType: 'CITY_MISMATCH_BLOCKED',
+      toolName: 'add_to_cart',
+      targetId: rest.id,
+      details: {
+        dish_id: dish.id,
+        restaurant_city: rest.city,
+        user_city: user.city,
+      },
+    });
+    throw new DomainError({
+      code: 'CITY_MISMATCH',
+      httpStatus: 422,
+      message: cityCheck.reason!,
+      violatedConstraints: ['CITY_MISMATCH'],
       safeAlternatives,
     });
   }
@@ -374,17 +406,7 @@ export async function addToCart(
   });
 
   const updatedCart = await getCartDto(db, user);
-  const crossCityWarning = rest.city !== user.city;
-
-  return {
-    cart: updatedCart,
-    ...(crossCityWarning
-      ? {
-          cross_city_warning: true,
-          cross_city_note: `Note: ${rest.name} is in ${rest.city}, which differs from your profile city (${user.city}).`,
-        }
-      : {}),
-  };
+  return { cart: updatedCart };
 }
 
 export async function updateCartItem(
@@ -394,105 +416,153 @@ export async function updateCartItem(
   quantity: number,
   source: AuditSource,
 ) {
-  const cart = await ensureCart(db, user.id);
-  const [line] = await db
-    .select()
-    .from(cartItems)
-    .where(and(eq(cartItems.cartId, cart.id), eq(cartItems.dishId, dishId.trim())));
+  const normalizedDishId = dishId.trim();
+  const deferredAudit: Parameters<typeof logPolicyEvent>[1][] = [];
+  let pendingError: DomainError | null = null;
 
-  if (!line) {
-    throw new DomainError({
-      code: 'NOT_FOUND',
-      httpStatus: 404,
-      message: `Dish "${dishId}" is not in your cart.`,
-    });
-  }
+  await db.transaction(async (tx) => {
+    const txDb = tx as unknown as AppDatabase;
+    const cart = await ensureCart(txDb, user.id);
+    const [lockedCart] = await txDb
+      .select()
+      .from(carts)
+      .where(eq(carts.id, cart.id))
+      .for('update');
+    const targetCart = lockedCart ?? cart;
 
-  if (quantity <= 0) {
-    await db.delete(cartItems).where(eq(cartItems.id, line.id));
-    const remaining = await db
-      .select({ id: cartItems.id })
+    const [line] = await txDb
+      .select()
       .from(cartItems)
-      .where(eq(cartItems.cartId, cart.id));
-    if (remaining.length === 0) {
-      await db
-        .update(carts)
-        .set({ restaurantId: null, updatedAt: new Date() })
-        .where(eq(carts.id, cart.id));
-    }
-    return getCartDto(db, user);
-  }
+      .where(and(eq(cartItems.cartId, targetCart.id), eq(cartItems.dishId, normalizedDishId)));
 
-  // Re-verify restaurant open + dish safety when mutating quantity
-  const [dish] = await db.select().from(dishes).where(eq(dishes.id, dishId.trim()));
-  if (dish) {
-    const [rest] = await db
-      .select({ id: restaurants.id, name: restaurants.name, isOpen: restaurants.isOpen })
-      .from(restaurants)
-      .where(eq(restaurants.id, dish.restaurantId));
-    if (rest) {
-      const openCheck = checkRestaurantOrderable(rest);
-      if (!openCheck.ok) {
-        await logPolicyEvent(db, {
+    if (!line) {
+      pendingError = new DomainError({
+        code: 'NOT_FOUND',
+        httpStatus: 404,
+        message: `Dish "${dishId}" is not in your cart.`,
+      });
+      return;
+    }
+
+    if (quantity <= 0) {
+      await txDb.delete(cartItems).where(eq(cartItems.id, line.id));
+      const remaining = await txDb
+        .select({ id: cartItems.id })
+        .from(cartItems)
+        .where(eq(cartItems.cartId, targetCart.id));
+      if (remaining.length === 0) {
+        await txDb
+          .update(carts)
+          .set({ restaurantId: null, updatedAt: new Date() })
+          .where(eq(carts.id, targetCart.id));
+      }
+      return;
+    }
+
+    // Re-verify restaurant open, same city, and dish safety when mutating quantity
+    const [dish] = await txDb.select().from(dishes).where(eq(dishes.id, normalizedDishId));
+    if (dish) {
+      const [rest] = await txDb
+        .select({
+          id: restaurants.id,
+          name: restaurants.name,
+          city: restaurants.city,
+          isOpen: restaurants.isOpen,
+        })
+        .from(restaurants)
+        .where(eq(restaurants.id, dish.restaurantId));
+      if (rest) {
+        const openCheck = checkRestaurantOrderable(rest);
+        if (!openCheck.ok) {
+          deferredAudit.push({
+            userId: user.id,
+            source,
+            eventType: 'RESTAURANT_CLOSED_BLOCKED',
+            toolName: 'update_cart_item',
+            targetId: rest.id,
+            details: { dish_id: dish.id, restaurant_name: rest.name },
+          });
+          pendingError = new DomainError({
+            code: 'RESTAURANT_CLOSED',
+            httpStatus: 409,
+            message: openCheck.reason!,
+            violatedConstraints: ['RESTAURANT_CLOSED'],
+          });
+          return;
+        }
+      }
+      const safety = checkDishSafety(
+        {
+          id: dish.id,
+          name: dish.name,
+          vegType: dish.vegType as VegType,
+          jainFriendly: dish.jainFriendly,
+          allergens: dish.allergens,
+        },
+        { diet: user.diet, allergens: user.allergens },
+      );
+      if (!safety.eligible) {
+        const code = safety.matchedAllergens.length > 0 ? 'ALLERGEN_BLOCKED' : 'DIET_BLOCKED';
+        deferredAudit.push({
           userId: user.id,
           source,
-          eventType: 'RESTAURANT_CLOSED_BLOCKED',
+          eventType: code,
           toolName: 'update_cart_item',
-          targetId: rest.id,
-          details: { dish_id: dish.id, restaurant_name: rest.name },
+          targetId: dish.id,
+          details: { reasons: safety.reasons },
         });
-        throw new DomainError({
-          code: 'RESTAURANT_CLOSED',
-          httpStatus: 409,
-          message: openCheck.reason!,
-          violatedConstraints: ['RESTAURANT_CLOSED'],
+        pendingError = new DomainError({
+          code,
+          httpStatus: 422,
+          message: safety.reasons.join(' '),
+          violatedConstraints: safety.violatedConstraints,
         });
+        return;
+      }
+      if (rest) {
+        const cityCheck = checkCityMatch(rest, user.city);
+        if (!cityCheck.ok) {
+          deferredAudit.push({
+            userId: user.id,
+            source,
+            eventType: 'CITY_MISMATCH_BLOCKED',
+            toolName: 'update_cart_item',
+            targetId: rest.id,
+            details: { dish_id: dish.id, restaurant_city: rest.city, user_city: user.city },
+          });
+          pendingError = new DomainError({
+            code: 'CITY_MISMATCH',
+            httpStatus: 422,
+            message: cityCheck.reason!,
+            violatedConstraints: ['CITY_MISMATCH'],
+          });
+          return;
+        }
       }
     }
-    const safety = checkDishSafety(
-      {
-        id: dish.id,
-        name: dish.name,
-        vegType: dish.vegType as VegType,
-        jainFriendly: dish.jainFriendly,
-        allergens: dish.allergens,
-      },
-      { diet: user.diet, allergens: user.allergens },
-    );
-    if (!safety.eligible) {
-      await logPolicyEvent(db, {
-        userId: user.id,
-        source,
-        eventType: safety.matchedAllergens.length > 0 ? 'ALLERGEN_BLOCKED' : 'DIET_BLOCKED',
-        toolName: 'update_cart_item',
-        targetId: dish.id,
-        details: { reasons: safety.reasons },
+
+    if (quantity > 50) {
+      pendingError = new DomainError({
+        code: 'VALIDATION_ERROR',
+        httpStatus: 400,
+        message: `Maximum quantity per dish is 50 (requested ${quantity}).`,
       });
-      throw new DomainError({
-        code: safety.matchedAllergens.length > 0 ? 'ALLERGEN_BLOCKED' : 'DIET_BLOCKED',
-        httpStatus: 422,
-        message: safety.reasons.join(' '),
-        violatedConstraints: safety.violatedConstraints,
-      });
+      return;
     }
-  }
 
-  if (quantity > 50) {
-    throw new DomainError({
-      code: 'VALIDATION_ERROR',
-      httpStatus: 400,
-      message: `Maximum quantity per dish is 50 (requested ${quantity}).`,
-    });
-  }
+    await txDb.update(cartItems).set({ quantity }).where(eq(cartItems.id, line.id));
+    await txDb
+      .update(carts)
+      .set({ updatedAt: new Date() })
+      .where(eq(carts.id, targetCart.id));
+  });
 
-  await db
-    .update(cartItems)
-    .set({ quantity })
-    .where(eq(cartItems.id, line.id));
-  await db
-    .update(carts)
-    .set({ updatedAt: new Date() })
-    .where(eq(carts.id, cart.id));
+  for (const audit of deferredAudit) {
+    await logPolicyEvent(db, audit);
+  }
+  if (pendingError) {
+    throw pendingError;
+  }
 
   return getCartDto(db, user);
 }

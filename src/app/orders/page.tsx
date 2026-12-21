@@ -1,35 +1,17 @@
-'use client';
-
-import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { AppNav, type NavUser } from '@/components/app-nav';
+import { AppNav } from '@/components/app-nav';
+import { getDb } from '@/db/client';
+import { getSessionCookieToken } from '@/lib/auth-guard';
+import { getUserBySessionToken } from '@/services/auth.service';
+import { listOrders } from '@/services/order.service';
 
-interface OrderSummary {
-  order_id: string;
-  status: string;
-  restaurant_name: string;
-  total_inr: number;
-  eta_minutes: number;
-  placed_at: string;
-  items: Array<{ name: string; quantity: number }>;
-}
+export const dynamic = 'force-dynamic';
 
-export default function OrdersPage() {
-  const [user, setUser] = useState<NavUser | null>(null);
-  const [orders, setOrders] = useState<OrderSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    fetch('/api/auth/me')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j: { user?: NavUser } | null) => {
-        if (j?.user) setUser(j.user);
-      });
-    fetch('/api/orders')
-      .then((r) => (r.ok ? r.json() : { orders: [] }))
-      .then((j: { orders?: OrderSummary[] }) => setOrders(j.orders ?? []))
-      .finally(() => setLoading(false));
-  }, []);
+export default async function OrdersPage() {
+  const db = await getDb();
+  const cookieToken = await getSessionCookieToken();
+  const user = cookieToken ? await getUserBySessionToken(db, cookieToken) : null;
+  const orders = user ? await listOrders(db, user.id) : [];
 
   return (
     <div className="min-h-screen bg-paper">
@@ -37,23 +19,55 @@ export default function OrdersPage() {
       <main className="mx-auto max-w-4xl px-4 py-8">
         <div className="border-b border-hairline pb-4">
           <p className="font-mono text-[11px] uppercase tracking-wider text-terracotta">
-            Live Order History
+            Live Order History · SSE Simulator
           </p>
           <h1 className="mt-1 font-display text-3xl font-semibold text-ink">Your Orders</h1>
+          <p className="mt-1 max-w-2xl text-xs text-ink-secondary">
+            Every Twiggy Genie order moves deterministically through{' '}
+            <span className="font-mono">PLACED → ACCEPTED → PREPARING → OUT_FOR_DELIVERY → DELIVERED</span>{' '}
+            via a serverless-safe timestamp simulator streamed over Server-Sent Events (SSE).
+            Orders can be cancelled in <span className="font-mono">PLACED</span>,{' '}
+            <span className="font-mono">ACCEPTED</span>, or{' '}
+            <span className="font-mono">PREPARING</span> with per-user ownership isolation.
+          </p>
         </div>
 
-        {loading ? (
-          <p className="mt-6 text-sm text-ink-secondary">Loading orders…</p>
+        {!user ? (
+          <div className="mt-6 rounded-xl border border-hairline bg-surface p-8 text-center">
+            <h2 className="font-display text-xl font-semibold text-ink">
+              Sign in to view your private order history
+            </h2>
+            <p className="mx-auto mt-2 max-w-md text-xs text-ink-secondary">
+              Order tracking and cancellation are strictly isolated per authenticated user.
+              Sign in with one-click demo account Priya Sharma to inspect 3 delivered Bengaluru
+              orders, or connect via remote MCP using a Bearer token from{' '}
+              <code className="rounded bg-subtle px-1 py-0.5 font-mono">POST /api/eval/token</code>.
+            </p>
+            <div className="mt-4 flex flex-wrap justify-center gap-2">
+              <Link
+                href="/login"
+                className="rounded-lg bg-terracotta px-4 py-2 text-xs font-semibold text-white hover:bg-terracotta-hover"
+              >
+                Sign in
+              </Link>
+              <Link
+                href="/connect"
+                className="rounded-lg border border-hairline bg-paper px-4 py-2 text-xs font-medium text-ink hover:border-border-strong"
+              >
+                MCP connection guide
+              </Link>
+            </div>
+          </div>
         ) : orders.length === 0 ? (
           <div className="mt-6 rounded-xl border border-hairline bg-surface p-8 text-center">
             <p className="text-sm text-ink-secondary">
-              {user ? 'No orders yet. Start in the Genie Studio!' : 'Sign in to view your orders.'}
+              No orders yet. Start in the Genie Studio!
             </p>
             <Link
-              href={user ? '/' : '/login'}
+              href="/"
               className="mt-4 inline-block rounded-lg bg-terracotta px-4 py-2 text-xs font-semibold text-white"
             >
-              {user ? 'Open Studio' : 'Sign in'}
+              Open Studio
             </Link>
           </div>
         ) : (

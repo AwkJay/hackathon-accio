@@ -6,6 +6,7 @@ export type ErrorCode =
   | 'FORBIDDEN'
   | 'NOT_FOUND'
   | 'RESTAURANT_CLOSED'
+  | 'CITY_MISMATCH'
   | 'ALLERGEN_BLOCKED'
   | 'DIET_BLOCKED'
   | 'DIFFERENT_RESTAURANT'

@@ -41,27 +41,54 @@ export default function OrderDetailPage() {
 
   useEffect(() => {
     if (!params?.id) return;
+    let closedByTerminal = false;
+    let retries = 0;
     const source = new EventSource(`/api/orders/${encodeURIComponent(params.id)}/stream`);
     source.onmessage = (event) => {
+      retries = 0;
       try {
-        setOrder(JSON.parse(event.data) as OrderDetail);
+        const parsed = JSON.parse(event.data) as OrderDetail;
+        setOrder(parsed);
+        if (parsed.status === 'DELIVERED' || parsed.status === 'CANCELLED') {
+          closedByTerminal = true;
+          source.close();
+        }
       } catch {
         // ignore malformed chunk
       }
     };
+    source.addEventListener('reconnect', () => {
+      // Server cleanly closed at 55s serverless window; let browser EventSource reconnect
+      retries = 0;
+    });
     source.onerror = () => {
-      source.close();
+      if (closedByTerminal) return;
+      retries += 1;
       fetch(`/api/orders/${encodeURIComponent(params.id)}`)
         .then(async (r) => {
           if (!r.ok) {
             const j = (await r.json()) as { error?: { message?: string } };
             setError(j.error?.message || 'Order not found.');
+            closedByTerminal = true;
+            source.close();
             return;
           }
-          setOrder((await r.json()) as OrderDetail);
-        });
+          const latest = (await r.json()) as OrderDetail;
+          setOrder(latest);
+          if (latest.status === 'DELIVERED' || latest.status === 'CANCELLED') {
+            closedByTerminal = true;
+            source.close();
+          }
+        })
+        .catch(() => {});
+      if (retries >= 6) {
+        source.close();
+      }
     };
-    return () => source.close();
+    return () => {
+      closedByTerminal = true;
+      source.close();
+    };
   }, [params?.id]);
 
   async function advance() {

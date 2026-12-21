@@ -118,6 +118,23 @@ export function checkRestaurantOrderable(restaurant: {
   return { ok: true };
 }
 
+/**
+ * Authoritative same-city delivery gate.
+ * Prevents impossible inter-city orders (e.g. Hyderabad restaurant -> Bengaluru address).
+ */
+export function checkCityMatch(
+  restaurant: { id: string; name: string; city: string },
+  userCity: string,
+): { ok: boolean; reason?: string } {
+  if (restaurant.city.trim().toLowerCase() !== userCity.trim().toLowerCase()) {
+    return {
+      ok: false,
+      reason: `${restaurant.name} (${restaurant.id}) is in ${restaurant.city}, which cannot deliver to your profile city (${userCity}).`,
+    };
+  }
+  return { ok: true };
+}
+
 export interface HighValueGateInput {
   totalInr: number;
   highValueConfirmed?: boolean;

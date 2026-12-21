@@ -46,6 +46,7 @@ export function evaluatePlaceOrderStageLock(input: {
   userText: string;
   isStructuredButtonConfirm: boolean;
   previewCalledInCurrentTurn?: boolean;
+  assistantAskedHighValueInPrevTurn?: boolean;
   requiresHighValue: boolean;
   currentStage: ConfirmationStage;
   serverTotalInr: number;
@@ -81,8 +82,16 @@ export function evaluatePlaceOrderStageLock(input: {
     };
   }
 
-  // > ₹2,000 strictly requires TWO separate post-preview affirmative turns
-  if (input.currentStage !== 'AWAITING_HIGH_VALUE_ACK') {
+  // > ₹2,000 strictly requires TWO separate post-preview affirmative turns.
+  // Allow advancing on Turn 2 ONLY when the prior assistant message explicitly quoted the exact
+  // server total in a confirmation prompt (prevents awkward 3rd "yes" without weakening security).
+  const satisfiedSecondTurnPrompt =
+    input.currentStage === 'AWAITING_HIGH_VALUE_ACK' ||
+    (input.currentStage === 'AWAITING_FIRST_YES' &&
+      Boolean(input.assistantAskedHighValueInPrevTurn) &&
+      Boolean(input.requestedHighValueConfirmed));
+
+  if (!satisfiedSecondTurnPrompt) {
     return {
       allowPlaceOrder: false,
       nextStage: 'AWAITING_HIGH_VALUE_ACK',

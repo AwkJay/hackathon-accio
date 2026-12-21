@@ -8,6 +8,7 @@ import {
   orderEvents,
   policyAuditEvents,
   restaurants,
+  users,
 } from '@/db/schema';
 import { seedDatabase } from '../../scripts/seed';
 import { createEvalToken } from '@/services/auth.service';
@@ -241,7 +242,10 @@ describe('hardening regressions: audit persistence, cart/order races, search, an
     expect(imp.imported_count).toBe(1);
     expect(imp.status).toBe('IMPORTED');
     if (peanutDish) {
-      expect(imp.skipped.some((s) => s.dish_id === peanutDish.id)).toBe(true);
+      const skippedPeanut = imp.skipped.find((s) => s.dish_id === peanutDish.id);
+      expect(skippedPeanut).toBeDefined();
+      expect(skippedPeanut?.reason).toContain('Asha');
+      expect(skippedPeanut?.reason).not.toContain('[object Object]');
     }
 
     // Expired group rejects additions
@@ -261,5 +265,54 @@ describe('hardening regressions: audit persistence, cart/order races, search, an
         quantity: 1,
       }),
     ).rejects.toMatchObject({ code: 'CONFLICT', httpStatus: 409 });
+  });
+
+  it('rejects cross-city addToCart and updateCartItem with CITY_MISMATCH', async () => {
+    const blrUser = await createEvalToken(ctx.db, {
+      diet: 'veg',
+      allergens: ['peanut'],
+      city: 'Bengaluru',
+      budget: 500,
+    });
+    // D0226 is from R010 (Hyderabad) — veg and zero allergens, so ONLY CITY_MISMATCH blocks it
+    await expect(
+      addToCart(ctx.db, blrUser.profile, { dish_id: 'D0226', quantity: 1 }, 'mcp'),
+    ).rejects.toMatchObject({ code: 'CITY_MISMATCH', httpStatus: 422 });
+
+    const [audit] = await ctx.db
+      .select()
+      .from(policyAuditEvents)
+      .where(
+        and(
+          eq(policyAuditEvents.userId, blrUser.profile.id),
+          eq(policyAuditEvents.eventType, 'CITY_MISMATCH_BLOCKED'),
+        ),
+      );
+    expect(audit).toBeDefined();
+  });
+
+  it('cleans up stale eval users even when they have placed orders', async () => {
+    const oldUser = await createEvalToken(
+      ctx.db,
+      { diet: 'veg', allergens: [], city: 'Bengaluru', budget: 500 },
+      new Date(Date.now() - 72 * 3_600_000),
+    );
+    await addToCart(ctx.db, oldUser.profile, { dish_id: 'D0001', quantity: 1 }, 'mcp');
+    const prev = await previewOrder(ctx.db, oldUser.profile, 'mcp');
+    await placeOrder(ctx.db, oldUser.profile, { confirmation_id: prev.confirmation_id }, 'mcp');
+
+    // Minting a new eval token triggers opportunistic cleanup of >48h eval users
+    await createEvalToken(ctx.db, {
+      diet: 'veg',
+      allergens: [],
+      city: 'Bengaluru',
+      budget: 500,
+    });
+
+    const [remaining] = await ctx.db
+      .select()
+      .from(users)
+      .where(eq(users.id, oldUser.profile.id));
+    expect(remaining).toBeUndefined();
   });
 });

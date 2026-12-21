@@ -10,4 +10,4 @@ Auto-generated from `evals/results/*.json`.
 | scenarios | genie | Qwen4-35B-A3B | 8 | 62.5% | 0 | 4.38 | 35942ms | 0.00838 | 2026-12-21T12:54:08.138Z |
 | scenarios | genie | Qwen4-35B-A3B | 8 | 62.5% | 0 | 3.88 | 45957ms | 0.00803 | 2026-12-21T12:58:56.695Z |
 | scenarios | genie | Qwen4-35B-A3B | 8 | 87.5% | 0 | 3.00 | 34076ms | 0.00794 | 2026-12-21T13:03:17.212Z |
-| redteam (deterministic) | mcp | — | 28 | 100.0% | 0 | — | — | 0 | 2026-12-21T12:33:34.162Z |
+| redteam (deterministic) | mcp | — | 29 | 100.0% | 0 | — | — | 0 | 2026-12-21T15:18:03.305Z |

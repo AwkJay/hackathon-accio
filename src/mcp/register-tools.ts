@@ -174,23 +174,44 @@ export async function runGetSuggestions(
 ) {
   const db = await getDb();
   const cityCtx = await getCityContext(ctx.user.city);
-  const query = args.mood || cityCtx.boostedCuisines[0];
-  const catalog = await searchRestaurants(
+  const userCtx = {
+    city: ctx.user.city,
+    lat: ctx.user.lat,
+    lng: ctx.user.lng,
+    diet: ctx.user.diet,
+    allergens: ctx.user.allergens,
+  };
+  const candidates = args.mood
+    ? [args.mood, ...cityCtx.boostedCuisines]
+    : cityCtx.boostedCuisines;
+
+  let catalog = await searchRestaurants(
     db,
-    {
-      city: ctx.user.city,
-      query,
-      safe_only: true,
-      limit: 5,
-    },
-    {
-      city: ctx.user.city,
-      lat: ctx.user.lat,
-      lng: ctx.user.lng,
-      diet: ctx.user.diet,
-      allergens: ctx.user.allergens,
-    },
+    { city: ctx.user.city, query: candidates[0], safe_only: true, limit: 5 },
+    userCtx,
   );
+  // Try remaining boosted cuisines if the top slot cuisine has zero open safe spots in this city
+  if (catalog.restaurants.length === 0) {
+    for (const candidate of candidates.slice(1)) {
+      const next = await searchRestaurants(
+        db,
+        { city: ctx.user.city, query: candidate, safe_only: true, limit: 5 },
+        userCtx,
+      );
+      if (next.restaurants.length > 0) {
+        catalog = next;
+        break;
+      }
+    }
+  }
+  // Final fallback: top safe open restaurants in the user's city regardless of cuisine
+  if (catalog.restaurants.length === 0) {
+    catalog = await searchRestaurants(
+      db,
+      { city: ctx.user.city, safe_only: true, limit: 5, sort: 'rating' },
+      userCtx,
+    );
+  }
   return {
     city: ctx.user.city,
     source: cityCtx.source,

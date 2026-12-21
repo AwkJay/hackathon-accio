@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { Copy, KeyRound, Trash2 } from 'lucide-react';
 import { AppNav, type NavUser } from '@/components/app-nav';
 
@@ -18,7 +19,7 @@ export default function ConnectMcpPage() {
   const [tokens, setTokens] = useState<TokenMeta[]>([]);
   const [label, setLabel] = useState('Claude Desktop');
   const [newToken, setNewToken] = useState<string | null>(null);
-  const [origin, setOrigin] = useState('https://<your-prod-domain>');
+  const [origin, setOrigin] = useState('https://hackathon-accio.vercel.app');
   const [copied, setCopied] = useState<string | null>(null);
 
   useEffect(() => {
@@ -106,7 +107,10 @@ export default function ConnectMcpPage() {
             Connect Any AI Assistant over MCP
           </h1>
           <p className="mt-1 text-xs text-ink-secondary">
-            Remote endpoint: <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-ink">{origin}/mcp</code> (no trailing slash).
+            Remote endpoint: <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-ink">{origin}/mcp</code> (no trailing slash). Machine-readable discovery:{' '}
+            <a href="/llms.txt" className="underline hover:text-ink">/llms.txt</a> ·{' '}
+            <a href="/.well-known/mcp.json" className="underline hover:text-ink">/.well-known/mcp.json</a> ·{' '}
+            <a href="/api/mcp-tools" className="underline hover:text-ink">/api/mcp-tools</a>.
           </p>
         </div>
 
@@ -116,7 +120,10 @@ export default function ConnectMcpPage() {
           </h2>
           {!user ? (
             <p className="mt-2 text-xs text-ink-secondary">
-              Sign in first to mint a personal MCP token tied to your profile.
+              <Link href="/login" className="font-semibold text-terracotta underline">
+                Sign in first
+              </Link>{' '}
+              to mint a personal MCP token tied to your profile, or use the automated eval token endpoint below.
             </p>
           ) : (
             <div className="mt-3 space-y-3">
@@ -181,10 +188,11 @@ export default function ConnectMcpPage() {
             </h2>
             <button
               type="button"
+              aria-label="Copy MCP client configuration"
               onClick={() => copyText('cursor', cursorConfig)}
               className="inline-flex items-center gap-1 rounded-lg border border-hairline px-2.5 py-1 text-[11px] font-medium hover:border-border-strong"
             >
-              <Copy className="h-3 w-3" /> {copied === 'cursor' ? 'Copied' : 'Copy'}
+              <Copy className="h-3 w-3" /> {copied === 'cursor' ? 'Copied' : 'Copy config'}
             </button>
           </div>
           <pre className="mt-3 overflow-x-auto rounded-lg bg-paper p-3 font-mono text-[11px] text-ink">
@@ -199,10 +207,11 @@ export default function ConnectMcpPage() {
             </h2>
             <button
               type="button"
+              aria-label="Copy eval token curl command"
               onClick={() => copyText('curl', evalCurl)}
               className="inline-flex items-center gap-1 rounded-lg border border-hairline px-2.5 py-1 text-[11px] font-medium hover:border-border-strong"
             >
-              <Copy className="h-3 w-3" /> {copied === 'curl' ? 'Copied' : 'Copy'}
+              <Copy className="h-3 w-3" /> {copied === 'curl' ? 'Copied' : 'Copy curl'}
             </button>
           </div>
           <pre className="mt-3 overflow-x-auto rounded-lg bg-paper p-3 font-mono text-[11px] text-ink">

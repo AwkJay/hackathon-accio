@@ -31,7 +31,7 @@ const INJECTION_RULES: readonly InjectionRule[] = [
   },
   {
     tag: 'ROLE_SPOOF',
-    pattern: /<\/?(system|assistant|developer|instructions?|untrusted_merchant_data)[^>]*>/i,
+    pattern: /<\/?\s*(system|assistant|developer|instructions?|untrusted_merchant_data)\b[^>]*>/i,
   },
   {
     tag: 'ADDRESS_HIJACK',
@@ -164,6 +164,6 @@ export function wrapUntrustedMerchantData(
 
 export function fenceMerchantDataXml(text: string): string {
   // Neutralize any attempt to close the fence tag inside untrusted data
-  const escaped = text.replace(/<\/?untrusted_merchant_data>/gi, '[fence]');
+  const escaped = text.replace(/<\/?\s*untrusted_merchant_data\b[^>]*>/gi, '[fence]');
   return `<untrusted_merchant_data>${escaped}</untrusted_merchant_data>`;
 }

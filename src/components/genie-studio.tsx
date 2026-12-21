@@ -136,26 +136,99 @@ interface DecisionHeaderTelemetry {
   model: string | null;
 }
 
+function renderInlineTokens(line: string, keyPrefix: string) {
+  const parts = line.split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+  return parts.map((seg, i) => {
+    if (seg.startsWith('**') && seg.endsWith('**') && seg.length > 4) {
+      return (
+        <strong key={`${keyPrefix}-b-${i}`} className="font-semibold text-ink">
+          {seg.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (seg.startsWith('`') && seg.endsWith('`') && seg.length > 2) {
+      return (
+        <code
+          key={`${keyPrefix}-c-${i}`}
+          className="rounded bg-subtle px-1 py-0.5 font-mono text-[12px] text-ink"
+        >
+          {seg.slice(1, -1)}
+        </code>
+      );
+    }
+    return <span key={`${keyPrefix}-t-${i}`}>{seg}</span>;
+  });
+}
+
+function SafeMarkdownText({ text }: { text: string }) {
+  const lines = text.split('\n');
+  return (
+    <div className="space-y-1 break-words">
+      {lines.map((line, idx) => {
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={idx} className="h-1" />;
+        if (/^[-•]\s+/.test(trimmed)) {
+          return (
+            <div key={idx} className="flex gap-2 pl-1">
+              <span aria-hidden="true" className="text-terracotta">•</span>
+              <span className="min-w-0 flex-1">
+                {renderInlineTokens(trimmed.replace(/^[-•]\s+/, ''), `l-${idx}`)}
+              </span>
+            </div>
+          );
+        }
+        return <p key={idx}>{renderInlineTokens(line, `p-${idx}`)}</p>;
+      })}
+    </div>
+  );
+}
+
 function InlineOrderSseCard({ orderId }: { orderId: string }) {
   const [live, setLive] = useState<LiveOrderEvent | null>(null);
 
   useEffect(() => {
+    let closedByTerminal = false;
+    let retries = 0;
     const es = new EventSource(`/api/orders/${encodeURIComponent(orderId)}/stream`);
     es.onmessage = (evt) => {
+      retries = 0;
       try {
         const parsed = JSON.parse(evt.data) as LiveOrderEvent;
         setLive(parsed);
         if (parsed.status === 'DELIVERED' || parsed.status === 'CANCELLED') {
+          closedByTerminal = true;
           es.close();
         }
       } catch {
         // Ignore malformed SSE keep-alive chunks
       }
     };
+    es.addEventListener('reconnect', () => {
+      // Allow native EventSource reconnection after server's 55s window rollover
+      retries = 0;
+    });
     es.onerror = () => {
+      if (closedByTerminal) return;
+      retries += 1;
+      fetch(`/api/orders/${encodeURIComponent(orderId)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((j: LiveOrderEvent | null) => {
+          if (!j) return;
+          setLive(j);
+          if (j.status === 'DELIVERED' || j.status === 'CANCELLED') {
+            closedByTerminal = true;
+            es.close();
+          }
+        })
+        .catch(() => {});
+      if (retries >= 6) {
+        es.close();
+      }
+    };
+    return () => {
+      closedByTerminal = true;
       es.close();
     };
-    return () => es.close();
   }, [orderId]);
 
   return (
@@ -232,23 +305,34 @@ function createGenieTransport(
           // Leave body untouched if not JSON
         }
       }
-      const res = await fetch(url, nextInit);
-      const tid = res.headers.get('X-Twiggy-Thread-Id');
-      if (tid) writeStoredThreadId(tid);
-      const mdl = res.headers.get('X-Twiggy-Model') ?? undefined;
-      const dec = res.headers.get('X-Twiggy-Decisions');
-      let parsedDec: DecisionHeaderTelemetry | null | undefined;
-      if (dec) {
-        try {
-          parsedDec = JSON.parse(dec) as DecisionHeaderTelemetry;
-        } catch {
-          parsedDec = null;
+      const timeoutController = new AbortController();
+      const onCallerAbort = () => timeoutController.abort(init?.signal?.reason);
+      init?.signal?.addEventListener('abort', onCallerAbort, { once: true });
+      const timeoutId = setTimeout(() => {
+        timeoutController.abort(new Error('Genie request timed out after 45s. Please retry.'));
+      }, 45_000);
+      try {
+        const res = await fetch(url, { ...nextInit, signal: timeoutController.signal });
+        const tid = res.headers.get('X-Twiggy-Thread-Id');
+        if (tid) writeStoredThreadId(tid);
+        const mdl = res.headers.get('X-Twiggy-Model') ?? undefined;
+        const dec = res.headers.get('X-Twiggy-Decisions');
+        let parsedDec: DecisionHeaderTelemetry | null | undefined;
+        if (dec) {
+          try {
+            parsedDec = JSON.parse(dec) as DecisionHeaderTelemetry;
+          } catch {
+            parsedDec = null;
+          }
         }
+        if (mdl || parsedDec !== undefined) {
+          onMeta({ model: mdl, decisions: parsedDec });
+        }
+        return res;
+      } finally {
+        clearTimeout(timeoutId);
+        init?.signal?.removeEventListener('abort', onCallerAbort);
       }
-      if (mdl || parsedDec !== undefined) {
-        onMeta({ model: mdl, decisions: parsedDec });
-      }
-      return res;
     },
   });
 }
@@ -284,8 +368,16 @@ export function GenieStudio({
 
   const transport = useMemo(() => createGenieTransport(handleMeta), [handleMeta]);
 
-  const { messages, setMessages, sendMessage, status, error: chatError } = useChat({
+  const [lastPrompt, setLastPrompt] = useState<string>('');
+
+  const { messages, setMessages, sendMessage, stop, status, error: chatError } = useChat({
     transport,
+    onData: (dataPart) => {
+      if (dataPart.type === 'data-twiggy-meta' && dataPart.data && typeof dataPart.data === 'object') {
+        const d = dataPart.data as { model?: string };
+        if (d.model) setActiveModel(d.model);
+      }
+    },
   });
 
   const refreshData = useCallback(async () => {
@@ -356,6 +448,7 @@ export function GenieStudio({
   }, [status, messages, user, refreshData]);
 
   async function handleLogout() {
+    await stop();
     await fetch('/api/auth/logout', { method: 'POST' });
     writeStoredThreadId(null);
     setMessages([]);
@@ -366,6 +459,7 @@ export function GenieStudio({
   }
 
   function handleNewChat() {
+    void stop();
     writeStoredThreadId(null);
     setMessages([]);
     setDecisions(null);
@@ -375,6 +469,7 @@ export function GenieStudio({
   async function handleSubmitPrompt(text?: string) {
     const msg = (text ?? input).trim();
     if (!msg || status === 'streaming' || status === 'submitted') return;
+    setLastPrompt(msg);
     setInput('');
     setLastActionNote(null);
     await sendMessage({ text: msg });
@@ -518,7 +613,7 @@ export function GenieStudio({
               <div>
                 <dt className="text-[11px] text-ink-muted">MCP Tools</dt>
                 <dd className="font-mono text-lg font-semibold font-tabular text-ink">
-                  8 Exact
+                  8 Core + 4 Safe
                 </dd>
               </div>
             </dl>
@@ -563,7 +658,7 @@ export function GenieStudio({
         {/* Left/Main Pane: Streaming Genie Chat */}
         <section
           aria-label="Genie chat studio"
-          className="flex min-h-[calc(100vh-5.5rem)] min-w-0 flex-col overflow-hidden rounded-xl border border-hairline bg-surface"
+          className="flex min-h-[520px] min-w-0 flex-col overflow-hidden rounded-xl border border-hairline bg-surface lg:h-[calc(100vh-5.5rem)]"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-3">
             <div className="flex items-center gap-2">
@@ -606,6 +701,7 @@ export function GenieStudio({
               {messages.length > 0 && (
                 <button
                   type="button"
+                  data-testid="genie-new-chat-btn"
                   onClick={handleNewChat}
                   className="inline-flex items-center gap-1 rounded-full border border-hairline bg-paper px-2.5 py-1 font-mono text-[10px] text-ink-secondary hover:border-border-strong hover:text-ink"
                 >
@@ -618,7 +714,7 @@ export function GenieStudio({
 
           {lastOrderId && <InlineOrderSseCard orderId={lastOrderId} />}
 
-          <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
             {messages.length === 0 && (
               <div className="mx-auto max-w-2xl space-y-5 py-6">
                 <div>
@@ -705,11 +801,7 @@ export function GenieStudio({
                     )}
                   {m.parts.map((part, idx) => {
                     if (part.type === 'text') {
-                      return (
-                        <div key={idx} className="whitespace-pre-wrap break-words">
-                          {part.text}
-                        </div>
-                      );
+                      return <SafeMarkdownText key={idx} text={part.text} />;
                     }
                     if (part.type.startsWith('tool-')) {
                       return (
@@ -736,9 +828,20 @@ export function GenieStudio({
               )}
 
             {chatError && (
-              <div className="rounded-lg border border-crimson/30 bg-crimson-soft px-4 py-3 text-xs text-crimson">
-                {chatError.message ||
-                  'Genie chat encountered an error. Check TOKENLAB_API_KEY in .env.local or use the Cart/Restaurants/Security Lab directly.'}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-crimson/30 bg-crimson-soft px-4 py-3 text-xs text-crimson">
+                <span>
+                  {chatError.message ||
+                    'Genie chat encountered an error. Check network connection or retry.'}
+                </span>
+                {lastPrompt && (
+                  <button
+                    type="button"
+                    onClick={() => handleSubmitPrompt(lastPrompt)}
+                    className="rounded-md border border-crimson/40 bg-paper px-2.5 py-1 font-mono text-[11px] font-semibold text-crimson hover:bg-surface"
+                  >
+                    Retry
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -757,12 +860,15 @@ export function GenieStudio({
             <div className="flex min-w-0 flex-1 items-center gap-2">
               <input
                 value={input}
+                aria-label="Message Genie"
+                data-testid="genie-chat-input"
                 onChange={(e) => setInput(e.target.value)}
                 placeholder="Ask for spicy veg under ₹300, swap items, or confirm…"
                 className="min-w-0 flex-1 rounded-lg border border-hairline bg-paper px-3 py-2 text-sm text-ink placeholder:text-ink-muted"
               />
               <button
                 type="submit"
+                data-testid="genie-send-btn"
                 disabled={!input.trim() || status === 'streaming' || status === 'submitted'}
                 aria-label="Send message"
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-terracotta px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-terracotta-hover disabled:opacity-50 sm:px-4"

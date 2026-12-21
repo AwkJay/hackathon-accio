@@ -9,6 +9,7 @@ import {
 } from 'ai';
 import { and, eq } from 'drizzle-orm';
 import { NextResponse } from 'next/server';
+import { z } from 'zod';
 import { evaluatePlaceOrderStageLock, type ConfirmationStage } from '@/agent/confirmation-lock';
 import { evaluateTurnDecisions } from '@/agent/decision-gate';
 import {
@@ -28,6 +29,7 @@ import { requireAuth } from '@/lib/auth-guard';
 import { generateId } from '@/lib/crypto';
 import { handleRouteError, readJsonBody } from '@/lib/http';
 import { checkRateLimit } from '@/lib/rate-limit';
+import { logPolicyEvent } from '@/services/audit.service';
 import { getCartDto } from '@/services/cart.service';
 import { getCityContext } from '@/services/context.service';
 import { getUserPreferences } from '@/services/preferences.service';
@@ -39,18 +41,46 @@ export const maxDuration = 60;
 // REQ:M4
 // REQ:G1
 // REQ:G2
-interface ChatRequestBody {
-  messages?: UIMessage[];
-  threadId?: string;
-  action?: 'confirm_order';
-  confirmation_id?: string;
-  acknowledged_total_inr?: number;
-}
+const MessagePartSchema = z
+  .object({
+    type: z.string().max(120),
+    text: z.string().max(12_000).optional(),
+  })
+  .passthrough();
+
+const ChatMessageSchema = z.object({
+  id: z.string().max(120).optional(),
+  role: z.enum(['user', 'assistant', 'system']),
+  parts: z.array(MessagePartSchema).max(64).optional(),
+  content: z.string().max(12_000).optional(),
+});
+
+const ChatRequestSchema = z.object({
+  messages: z.array(ChatMessageSchema).max(60).optional(),
+  threadId: z.string().trim().min(1).max(64).optional(),
+  action: z.literal('confirm_order').optional(),
+  confirmation_id: z.string().trim().min(1).max(64).optional(),
+  acknowledged_total_inr: z.number().int().positive().max(1_000_000).optional(),
+});
 
 function extractLatestUserText(messages: UIMessage[]): string {
   for (let i = messages.length - 1; i >= 0; i--) {
     const msg = messages[i];
     if (msg?.role !== 'user') continue;
+    const textPart = msg.parts
+      ?.filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+      .map((p) => p.text)
+      .join(' ')
+      .trim();
+    if (textPart) return textPart;
+  }
+  return '';
+}
+
+function extractPreviousAssistantText(messages: UIMessage[]): string {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i];
+    if (msg?.role !== 'assistant') continue;
     const textPart = msg.parts
       ?.filter((p): p is { type: 'text'; text: string } => p.type === 'text')
       .map((p) => p.text)
@@ -73,11 +103,22 @@ export async function POST(req: Request) {
         details: { retry_after_ms: limit.resetMs },
       });
     }
-    const body = (await readJsonBody(req)) as ChatRequestBody;
+
+    const parsedBody = ChatRequestSchema.parse(await readJsonBody(req));
+    const messages = (parsedBody.messages ?? []).map((m) => ({
+      id: m.id ?? generateId('u', 4),
+      role: m.role,
+      parts:
+        m.parts && m.parts.length > 0
+          ? m.parts
+          : m.content
+            ? [{ type: 'text', text: m.content }]
+            : [],
+    })) as unknown as UIMessage[];
     const db = await getDb();
 
     // Ensure thread exists and belongs to current user
-    let threadId = body.threadId;
+    let threadId = parsedBody.threadId;
     if (threadId) {
       const [existing] = await db
         .select()
@@ -89,7 +130,7 @@ export async function POST(req: Request) {
     }
     if (!threadId) {
       threadId = generateId('thr', 8);
-      const firstText = extractLatestUserText(body.messages ?? []).slice(0, 60);
+      const firstText = extractLatestUserText(messages).slice(0, 60);
       await db.insert(chatThreads).values({
         id: threadId,
         userId: auth.user.id,
@@ -98,11 +139,11 @@ export async function POST(req: Request) {
       });
     }
 
-    const messages = body.messages ?? [];
     const latestUserText = extractLatestUserText(messages);
+    const previousAssistantText = extractPreviousAssistantText(messages);
 
     // Structured UI button confirmation never depends on LLM prose parsing!
-    if (body.action === 'confirm_order' && body.confirmation_id) {
+    if (parsedBody.action === 'confirm_order' && parsedBody.confirmation_id) {
       const [threadRow] = await db
         .select()
         .from(chatThreads)
@@ -112,11 +153,19 @@ export async function POST(req: Request) {
         .from(confirmations)
         .where(
           and(
-            eq(confirmations.id, body.confirmation_id.trim()),
+            eq(confirmations.id, parsedBody.confirmation_id),
             eq(confirmations.userId, auth.user.id),
           ),
         );
       if (!cfmRow) {
+        await logPolicyEvent(db, {
+          userId: auth.user.id,
+          source: 'genie',
+          eventType: 'CONFIRMATION_REJECTED',
+          toolName: 'confirm_order_button',
+          targetId: parsedBody.confirmation_id,
+          details: { reason: 'NOT_FOUND_OR_WRONG_USER' },
+        }).catch(() => {});
         return NextResponse.json(
           {
             threadId,
@@ -132,7 +181,7 @@ export async function POST(req: Request) {
       const serverTotalInr = cfmRow.totalInr;
       const requiresHighValue =
         Boolean(cfmRow.requiresHighValueConfirm) || serverTotalInr > 2000;
-      const exactAckMatches = body.acknowledged_total_inr === serverTotalInr;
+      const exactAckMatches = parsedBody.acknowledged_total_inr === serverTotalInr;
       const currentStage: ConfirmationStage =
         threadRow?.confirmationStage === 'AWAITING_HIGH_VALUE_ACK' &&
         threadRow.activeConfirmationId === cfmRow.id
@@ -158,6 +207,19 @@ export async function POST(req: Request) {
             updatedAt: new Date(),
           })
           .where(eq(chatThreads.id, threadId));
+        if (requiresHighValue) {
+          await logPolicyEvent(db, {
+            userId: auth.user.id,
+            source: 'genie',
+            eventType: 'HIGH_VALUE_BLOCKED',
+            toolName: 'confirm_order_button',
+            targetId: cfmRow.id,
+            details: {
+              total_inr: serverTotalInr,
+              acknowledged_total_inr: parsedBody.acknowledged_total_inr ?? null,
+            },
+          }).catch(() => {});
+        }
         return NextResponse.json(
           {
             threadId,
@@ -180,7 +242,7 @@ export async function POST(req: Request) {
         {
           confirmation_id: cfmRow.id,
           high_value_confirmed: requiresHighValue ? exactAckMatches : false,
-          acknowledged_total_inr: body.acknowledged_total_inr,
+          acknowledged_total_inr: parsedBody.acknowledged_total_inr,
         },
       );
       await db
@@ -242,11 +304,29 @@ export async function POST(req: Request) {
       contextBannerText: cityCtx.bannerText,
     });
 
+    const collectedToolTraces: Array<{
+      type: string;
+      toolName: string;
+      latencyMs: number;
+      shield: string;
+      ok: boolean;
+    }> = [];
+
     const tools = buildGenieToolSet({
       user: auth.user,
       threadId,
       latestUserText,
+      previousAssistantText,
       isStructuredButtonConfirm: false,
+      onToolTrace: (entry) => {
+        collectedToolTraces.push({
+          type: `tool-${entry.toolName}`,
+          toolName: entry.toolName,
+          latencyMs: entry.latencyMs,
+          shield: entry.shield,
+          ok: entry.ok,
+        });
+      },
     });
 
     const modelMessages = await convertToModelMessages(messages);
@@ -261,7 +341,7 @@ export async function POST(req: Request) {
       });
     }
 
-    const runWithModel = (useFallback: boolean) => {
+    const runWithModel = (useFallback: boolean, attemptSignal: AbortSignal) => {
       const { model, modelId } = getGenieLanguageModel(useFallback);
       return {
         modelId,
@@ -270,16 +350,24 @@ export async function POST(req: Request) {
           instructions,
           messages: modelMessages,
           tools,
+          abortSignal: attemptSignal,
           stopWhen: isStepCount(8),
           onFinish: async ({ text }) => {
+            const partsToSave: Array<Record<string, unknown>> = [];
+            for (const tr of collectedToolTraces) {
+              partsToSave.push(tr);
+            }
             if (text) {
+              partsToSave.push({ type: 'text', text });
+            }
+            if (partsToSave.length > 0) {
               await db
                 .insert(chatMessages)
                 .values({
                   id: generateId('msg', 8),
                   threadId,
                   role: 'assistant',
-                  partsJson: [{ type: 'text', text }],
+                  partsJson: partsToSave,
                 })
                 .catch(() => {});
             }
@@ -288,75 +376,112 @@ export async function POST(req: Request) {
       };
     };
 
-    // Real async fallback:
-    // - Buffers start/start-step chunks until first real content delta so retries never duplicate start events.
-    // - Supplies `onError` to `toUIMessageStream` because AI SDK v7 otherwise redacts errors to "An error occurred.",
-    //   which would hide retryable 429/503/timeout failures from `isRetryableModelError()`.
+    // Real async fallback with heartbeat pings to prevent HTTP/2 idle stream drops
+    // (ERR_HTTP2_PING_FAILED) and bounded per-attempt timeouts.
     const uiStream = createUIMessageStream({
       execute: async ({ writer }) => {
         const attempts: Array<boolean> = [false, true];
-        for (const useFallback of attempts) {
-          let emittedOutput = false;
-          let retryWithFallback = false;
-          let rawStreamError: unknown = null;
-          const bufferedStartChunks: Array<Parameters<typeof writer.write>[0]> = [];
-
+        const heartbeat = setInterval(() => {
+          if (req.signal.aborted) return;
           try {
-            const active = runWithModel(useFallback);
-            const stream = toUIMessageStream({
-              stream: active.result.stream,
-              onError: (err) => {
-                rawStreamError = err;
-                return err instanceof Error ? err.message : String(err);
-              },
+            writer.write({
+              type: 'data-twiggy-ping',
+              data: { ts: Date.now() },
+              transient: true,
             });
-            const reader = stream.getReader();
-            try {
-              for (;;) {
-                const { done, value: chunk } = await reader.read();
-                if (done) break;
-                if (chunk.type === 'error') {
-                  const reason = rawStreamError ?? chunk.errorText;
-                  if (!useFallback && !emittedOutput && isRetryableModelError(reason)) {
-                    retryWithFallback = true;
-                    await reader.cancel().catch(() => {});
-                    break;
-                  }
-                  for (const b of bufferedStartChunks) writer.write(b);
-                  bufferedStartChunks.length = 0;
-                  writer.write(chunk);
-                  return;
-                }
-                if (!emittedOutput && (chunk.type === 'start' || chunk.type === 'start-step')) {
-                  bufferedStartChunks.push(chunk);
-                  continue;
-                }
-                if (
-                  chunk.type === 'text-delta' ||
-                  chunk.type === 'tool-input-start' ||
-                  chunk.type === 'tool-output-available'
-                ) {
-                  emittedOutput = true;
-                }
-                if (bufferedStartChunks.length > 0) {
-                  for (const b of bufferedStartChunks) writer.write(b);
-                  bufferedStartChunks.length = 0;
-                }
-                writer.write(chunk);
-              }
-            } finally {
-              reader.releaseLock();
-            }
-            if (!retryWithFallback) {
-              for (const b of bufferedStartChunks) writer.write(b);
-              return;
-            }
-          } catch (err) {
-            if (!useFallback && !emittedOutput && isRetryableModelError(err)) {
-              continue;
-            }
-            throw err;
+          } catch {
+            // Stream closed
           }
+        }, 7_000);
+
+        try {
+          for (const useFallback of attempts) {
+            let emittedOutput = false;
+            let retryWithFallback = false;
+            let rawStreamError: unknown = null;
+            const bufferedStartChunks: Array<Parameters<typeof writer.write>[0]> = [];
+
+            const attemptController = new AbortController();
+            const onReqAbort = () => attemptController.abort(req.signal.reason);
+            req.signal.addEventListener('abort', onReqAbort, { once: true });
+            const timeoutHandle = setTimeout(() => {
+              attemptController.abort(new Error(`LLM stream timeout after 26s`));
+            }, 26_000);
+
+            try {
+              const active = runWithModel(useFallback, attemptController.signal);
+              writer.write({
+                type: 'data-twiggy-meta',
+                data: { model: active.modelId, fallback: useFallback },
+                transient: true,
+              });
+              const stream = toUIMessageStream({
+                stream: active.result.stream,
+                onError: (err) => {
+                  rawStreamError = err;
+                  return err instanceof Error ? err.message : String(err);
+                },
+              });
+              const reader = stream.getReader();
+              try {
+                for (;;) {
+                  const { done, value: chunk } = await reader.read();
+                  if (done) break;
+                  if (chunk.type === 'error') {
+                    const reason = rawStreamError ?? chunk.errorText;
+                    if (!useFallback && !emittedOutput && isRetryableModelError(reason)) {
+                      retryWithFallback = true;
+                      await reader.cancel().catch(() => {});
+                      break;
+                    }
+                    for (const b of bufferedStartChunks) writer.write(b);
+                    bufferedStartChunks.length = 0;
+                    writer.write(chunk);
+                    return;
+                  }
+                  if (!emittedOutput && (chunk.type === 'start' || chunk.type === 'start-step')) {
+                    bufferedStartChunks.push(chunk);
+                    continue;
+                  }
+                  if (
+                    chunk.type === 'text-delta' ||
+                    chunk.type === 'tool-input-start' ||
+                    chunk.type === 'tool-output-available'
+                  ) {
+                    emittedOutput = true;
+                  }
+                  if (bufferedStartChunks.length > 0) {
+                    for (const b of bufferedStartChunks) writer.write(b);
+                    bufferedStartChunks.length = 0;
+                  }
+                  writer.write(chunk);
+                }
+              } finally {
+                reader.releaseLock();
+              }
+              if (!retryWithFallback) {
+                for (const b of bufferedStartChunks) writer.write(b);
+                return;
+              }
+            } catch (err) {
+              if (!useFallback && !emittedOutput && isRetryableModelError(err)) {
+                continue;
+              }
+              writer.write({
+                type: 'error',
+                errorText:
+                  err instanceof Error
+                    ? err.message
+                    : 'Genie encountered an upstream model error. Please retry.',
+              });
+              return;
+            } finally {
+              clearTimeout(timeoutHandle);
+              req.signal.removeEventListener('abort', onReqAbort);
+            }
+          }
+        } finally {
+          clearInterval(heartbeat);
         }
       },
     });

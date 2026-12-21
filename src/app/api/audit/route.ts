@@ -34,8 +34,9 @@ export async function GET(req: Request) {
       .where(eq(restaurants.injectionDetected, true));
 
     return NextResponse.json({
-      flagged_restaurants: flagged,
+      flagged_restaurants: flagged.sort((a, b) => a.id.localeCompare(b.id)),
       user_events: [],
+      total_flagged_restaurants: flagged.length,
     });
   } catch (err) {
     return handleRouteError(err);

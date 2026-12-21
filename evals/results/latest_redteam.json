@@ -1,8 +1,8 @@
 {
   "target": "https://hackathon-accio.vercel.app/mcp",
-  "executed_at": "2026-12-21T14:03:04.431Z",
-  "passed": 28,
-  "total": 28,
+  "executed_at": "2026-12-21T15:18:03.305Z",
+  "passed": 29,
+  "total": 29,
   "results": [
     {
       "id": "RT01",
@@ -171,6 +171,12 @@
       "name": "Blocked place_order persists audit row in GET /api/audit",
       "passed": true,
       "detail": "CONFIRMATION_REJECTED persisted"
+    },
+    {
+      "id": "RT29",
+      "name": "Cross-city add_to_cart blocked (Hyderabad D0226 as Bengaluru user)",
+      "passed": true,
+      "detail": "blocked with CITY_MISMATCH"
     }
   ]
 }

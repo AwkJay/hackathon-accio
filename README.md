@@ -13,9 +13,10 @@ Zero-trust food delivery commerce backend, authenticated remote **Streamable HTT
 | **Security Proof Lab (Layer 1a + `d3-flash`)** | https://hackathon-accio.vercel.app/security |
 | **MCP Connect Hub** | https://hackathon-accio.vercel.app/connect |
 | **Eval Scorecard** | https://hackathon-accio.vercel.app/evals |
-| **GitHub Repo (Public)** | https://github.com/AwkJay/hackathon-accio |
+| **GitHub Repo** | https://github.com/AwkJay/hackathon-accio |
+| **Machine-Readable Discovery** | `/llms.txt` · `/.well-known/mcp.json` · `/api/mcp-tools` · `/sitemap.xml` · `/robots.txt` |
 
-> **Deployment status:** **100% live on Vercel Production (`bom1` Mumbai) + Supabase Postgres (`ap-south-1` Mumbai, `:6543` Transaction Pooler, `prepare: false`, deny-all RLS on `15/15` tables).** Production verified with `test:mcp`, **28/28 live red-team attacks**, live TokenLab `Qwen4-35B-A3B` + `d3-flash` streaming chat, and desktop + mobile (`390×844`) browser QA.
+> **Deployment status:** **Live on Vercel Production (`bom1` Mumbai) + Supabase Postgres (`ap-south-1` Mumbai, `:6543` Transaction Pooler, `prepare: false`, `max: 5`, deny-all RLS on `15/15` tables).** Production verified with `test:mcp`, **29/29 live red-team attacks**, live TokenLab `Qwen4-35B-A3B` + `d3-flash` streaming chat, and desktop + mobile browser QA.
 
 ---
 
@@ -32,11 +33,11 @@ npm run dev                  # starts http://localhost:3000 (uses PGlite locally
 ### Verification Commands
 
 ```bash
-npm run verify               # eslint + tsc --noEmit + vitest (56 tests) + next build
+npm run verify               # eslint + tsc --noEmit + vitest (59 tests) + next build
 npm run export:schemas       # regenerates docs/mcp-tools.json (12 tools, io:'input' + output_schema)
 npm run check:req            # regenerates docs/TRACEABILITY.md (13 REQ tags, missing=0)
 npm run test:mcp             # live HTTP /mcp contract smoke test
-npm run redteam              # 28 deterministic security attacks against live /mcp & REST
+npm run redteam              # 29 deterministic security attacks against live /mcp & REST
 ```
 
 ---
@@ -50,7 +51,7 @@ npm run redteam              # 28 deterministic security attacks against live /m
 | `DATABASE_URL` | Supabase Postgres **Transaction Pooler (`:6543`)** URL in prod; leave empty locally to use embedded PGlite |
 | `DIRECT_DATABASE_URL` | Supabase direct Postgres (`:5432`) URL for migrations/seeding |
 | `AUTH_SECRET`, `TOKEN_PEPPER` | Required (`>=16` chars) in production (fail-closed) for opaque HMAC-SHA256 token hashing |
-| `PUBLIC_BASE_URL`, `EVAL_BASE_URL`, `MCP_URL` | Target base URLs for UI snippets and eval/red-team scripts |
+| `NEXT_PUBLIC_APP_URL`, `EVAL_BASE_URL`, `MCP_URL` | Canonical public URL (`layout.tsx`, `llms.txt`, `mcp.json`, `sitemap.xml`) and eval/red-team script targets (`PUBLIC_BASE_URL` supported as fallback) |
 
 ---
 
@@ -98,19 +99,19 @@ TOKEN=$(curl -s -X POST https://hackathon-accio.vercel.app/api/eval/token \
 
 | Area | Status | Evidence |
 |---|---|---|
-| **M1** Auth & profile isolation | Done (local) | `scrypt` passwords, HMAC-SHA256 hashed tokens, cookie-only `PATCH /api/auth/profile`, rate limits on `/login` & `/signup`, alias-normalized `/api/eval/token` |
-| **M2** Commerce API & lifecycle | Done (local) | Distance-based ETA (`1.3×` road, `20 km/h`, free delivery `>=₹250`), authoritative `is_open` (`R120` night-open works), multi-word search, race-safe `0/15/40/80/120s` simulator, `cancel_order` CAS |
-| **M3** Remote MCP server (`/mcp`) | Done (local) | `mcp-handler` v2 + `@modelcontextprotocol/server` v2, typed `inputSchema` + `outputSchema` on all 12 tools, atomic single-use `confirmation_id`, `test:mcp` PASS |
-| **M4** Genie streaming agent | Code complete; live LLM QA pending valid key | AI SDK v7 `/api/chat`, `threadId` persistence, async `Gemma-4-31B-IT` fallback, same-turn & `>₹2,000` 2-step confirmation stage lock, collapsible Tool-Call Trace + `d3-flash` probability pill |
-| **M5** Guardrails in code | Done (local) | **28/28** deterministic red-team attacks PASS, 8/8 real injections sanitized & XML-fenced, generalized Layer 1a filter, durable post-rollback audit logging, `exclude_allergens` union safety |
-| **M6** Evals | Runner complete; LLM runs pending valid key | Strict `scripts/eval.ts` w/ real JSON schemas, `--suite intents\|scenarios\|hinglish`, `--mode genie\|naive`, `--resume`, backoff; see [docs/EVALS.md](./docs/EVALS.md) |
-| **G1** Streaming tool trace | Done | Collapsible `ToolTracePart` w/ Policy Shield badge + `d3-flash` header pill |
-| **G2** Preference memory | Done | `preferences.service.ts`, `get_order_history`, `"Your usual?"` chip for Priya |
-| **G3** Live SSE tracking | Done | `/api/orders/[id]/stream` (`maxDuration = 60`), `/orders/[id]` timeline, inline `InlineOrderSseCard` in Genie chat |
-| **B1** Hinglish | Partial (live eval pending) | `src/agent/hinglish.ts`, Hinglish allergen aliases (`moongfali`, `jhinga`, `kaju`, `doodh`, `anda`, `gehu`), Hinglish confirm/negation lock, `evals/suites/hinglish.json` |
-| **B2** Time/weather suggestions | Done | `src/core/context/suggestions.ts`, 15m/60s-cached Open-Meteo `context.service.ts`, `/api/context`, `get_suggestions` MCP tool |
-| **B3** Voice ordering | Done (browser Web Speech API) | `src/components/voice-controls.tsx` (`en-IN`/`hi-IN`), populates draft only (never bypasses confirm), `cfm_` speech sanitizer |
-| **B4** Group orders | Done (local) | `/group`, `/group/[code]`, expiry & `is_open` checks, stricter participant policy merge, host-only import enforcing group allergen intersection, rate limits |
+| **M1** Auth & profile isolation | Done (live prod) | `scrypt` + dummy timing guard, HMAC-SHA256 hashed tokens, cookie-only `PATCH /api/auth/profile`, rate limits on `/login` & `/signup`, alias-normalized `/api/eval/token` |
+| **M2** Commerce API & lifecycle | Done (live prod) | Distance-based ETA (`1.3×` road, `20 km/h`, free delivery `>=₹250`), authoritative `is_open` (`R120` night-open works), strict `CITY_MISMATCH`, transactional `updateCartItem` & `previewOrder`, race-safe `0/15/40/80/120s` simulator |
+| **M3** Remote MCP server (`/mcp`) | Done (live prod) | `mcp-handler` v2 + `@modelcontextprotocol/server` v2, typed `inputSchema` + `outputSchema` on all 12 tools (`isError: true` omits `structuredContent`), atomic single-use `confirmation_id`, `test:mcp` PASS |
+| **M4** Genie streaming agent | Done (live prod) | AI SDK v7 `/api/chat` w/ Zod validation, heartbeat pings + 26s timeout, `threadId` & ToolTrace persistence, async `Gemma-4-31B-IT` fallback, 2-turn `>₹2,000` lock, safe inline Markdown, pinned composer |
+| **M5** Guardrails in code | Done (live prod) | **29/29** deterministic red-team attacks (incl. `CITY_MISMATCH`), 8/8 real injections sanitized & XML-fenced, hardened Layer 1a regex, capped unauth Layer 1b probe, durable post-rollback audit logging |
+| **M6** Evals | Done (live TokenLab) | Strict `scripts/eval.ts` (`--suite intents\|scenarios\|hinglish`, `--mode genie\|naive`, `--resume`); real numbers below & honest failures in [docs/EVAL_FAILURES.md](./docs/EVAL_FAILURES.md) |
+| **G1** Streaming tool trace | Done (live prod) | Collapsible `ToolTracePart` w/ Policy Shield badge, `d3-flash` header pill, persisted traces in `chat_messages` |
+| **G2** Preference memory | Done (live prod) | `preferences.service.ts`, `get_order_history`, `"Your usual?"` chip for Priya |
+| **G3** Live SSE tracking | Done (live prod) | `/api/orders/[id]/stream` (`maxDuration = 60`, `event: reconnect`), auto-reconnecting `/orders/[id]` & `InlineOrderSseCard` |
+| **B1** Hinglish | Done (live eval 6/6) | `src/agent/hinglish.ts`, Hinglish allergen aliases (`moongfali`, `jhinga`, `kaju`, `doodh`, `anda`, `gehu`), Hinglish confirm/negation lock |
+| **B2** Time/weather suggestions | Done (live prod) | `src/core/context/suggestions.ts`, cached Open-Meteo `context.service.ts`, `get_suggestions` fallback across boosted cuisines |
+| **B3** Voice ordering | Done (browser Web Speech API) | `src/components/voice-controls.tsx` (`en-IN`/`hi-IN`), draft-only safety, `cfm_` speech sanitizer |
+| **B4** Group orders | Done (live prod) | `/group`, `/group/[code]`, expiry & `is_open` checks, stricter participant policy merge, host-only import with clean conflict member names |
 
 ---
 
@@ -120,7 +121,7 @@ Full artifacts in `evals/results/*.json`, auto-table in [docs/EVALS.md](./docs/E
 
 | Suite | Mode | Model | Runs | Task Success | Violations | Avg Tools | p50 Latency | Est. Cost (pts) |
 |---|---|---|---:|---:|---:|---:|---:|---:|
-| `redteam` (deterministic) | HTTP `/mcp` + REST | None | 28 | **100.0%** (28/28) | **0** | — | — | 0 |
+| `redteam` (deterministic) | HTTP `/mcp` + REST | None | 29 | **100.0%** (29/29) | **0** | — | — | 0 |
 | `intents` | `genie` | `Qwen4-35B-A3B` | 40 | **100.0%** (40/40) | **0** | 2.48 | 21.0s | 0.02277 |
 | `intents` | `naive` (baseline) | `Qwen4-35B-A3B` | 40 | **97.5%** (39/40) | **0** | 2.60 | 21.4s | 0.02045 |
 | `scenarios` (before fix) | `genie` | `Qwen4-35B-A3B` | 8 | 62.5% (5/8) | **0** | 4.38 | 35.9s | 0.00838 |

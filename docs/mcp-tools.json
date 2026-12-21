@@ -2,7 +2,7 @@
   "endpoint": "/mcp",
   "transport": "streamable-http",
   "auth": "Authorization: Bearer <token>",
-  "generated_at": "2026-12-21T12:28:34.604Z",
+  "generated_at": "2026-12-21T15:15:28.233Z",
   "tools": [
     {
       "name": "search_restaurants",

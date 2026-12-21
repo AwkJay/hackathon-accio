@@ -39,6 +39,7 @@ export function DietMark({
       >
         <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} />
       </span>
+      <span className="sr-only">{label}</span>
       {showJainPill && jainFriendly && (
         <span className="rounded bg-emerald-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold tracking-wide text-emerald uppercase">
           Jain

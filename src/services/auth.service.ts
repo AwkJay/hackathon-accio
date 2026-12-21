@@ -1,6 +1,6 @@
-import { and, desc, eq, gt, isNull, lt } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, lt } from 'drizzle-orm';
 import type { AppDatabase } from '@/db/client';
-import { apiTokens, sessions, users } from '@/db/schema';
+import { apiTokens, orders, sessions, users } from '@/db/schema';
 import { DomainError } from '@/core/errors';
 import { getCityCentroid } from '@/core/eta/eta';
 import type { Diet } from '@/core/policy/normalize';
@@ -114,13 +114,23 @@ export async function signupUser(
   return { user: toSafeUser(created!), session };
 }
 
+let cachedDummyHash: string | null = null;
+async function getDummyPasswordHash(): Promise<string> {
+  if (!cachedDummyHash) {
+    cachedDummyHash = await hashPassword('twiggy-dummy-timing-guard-v1');
+  }
+  return cachedDummyHash;
+}
+
 export async function loginUser(
   db: AppDatabase,
   input: { email: string; password: string },
 ) {
   const emailLower = input.email.trim().toLowerCase();
   const [row] = await db.select().from(users).where(eq(users.email, emailLower));
-  if (!row || !(await verifyPassword(input.password, row.passwordHash))) {
+  const targetHash = row?.passwordHash ?? (await getDummyPasswordHash());
+  const valid = await verifyPassword(input.password, targetHash);
+  if (!row || !valid) {
     throw new DomainError({
       code: 'UNAUTHORIZED',
       httpStatus: 401,
@@ -334,10 +344,24 @@ export async function createEvalToken(
   now = new Date(),
 ) {
   const cleanupCutoff = new Date(now.getTime() - EVAL_CLEANUP_AGE_MS);
-  await db
-    .delete(users)
+  // Delete expired eval users cleanly (orders first to avoid RESTRICT FK trigger order issues)
+  const staleUsers = await db
+    .select({ id: users.id })
+    .from(users)
     .where(and(eq(users.isEval, true), lt(users.createdAt, cleanupCutoff)))
-    .catch(() => {});
+    .limit(25)
+    .catch(() => []);
+  if (staleUsers.length > 0) {
+    const staleIds = staleUsers.map((u) => u.id);
+    await db
+      .delete(orders)
+      .where(inArray(orders.userId, staleIds))
+      .catch(() => {});
+    await db
+      .delete(users)
+      .where(inArray(users.id, staleIds))
+      .catch(() => {});
+  }
 
   const userId = generateId('eval_usr', 8);
   const centroid = getCityCentroid(input.city);

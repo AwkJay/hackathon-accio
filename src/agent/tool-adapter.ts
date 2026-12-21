@@ -35,6 +35,7 @@ import {
   runUpdateCartItem,
   runViewCart,
 } from '@/mcp/register-tools';
+import { logPolicyEvent } from '@/services/audit.service';
 import type { SafeUserProfile } from '@/services/auth.service';
 import { isDomainError } from '@/core/errors';
 import { z } from 'zod';
@@ -47,6 +48,7 @@ export interface AgentToolAdapterContext {
   user: SafeUserProfile;
   threadId: string;
   latestUserText: string;
+  previousAssistantText?: string;
   isStructuredButtonConfirm: boolean;
   onToolTrace?: (entry: {
     toolName: string;
@@ -86,6 +88,7 @@ function wrapErrorPayload(err: unknown): Record<string, unknown> {
       error: true,
       code: err.code,
       message: err.message,
+      ...(err.details ? { details: err.details } : {}),
       ...(err.violatedConstraints.length > 0
         ? { violated_constraints: err.violatedConstraints }
         : {}),
@@ -211,7 +214,7 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
     }),
     add_to_cart: tool({
       description:
-        'Add a dish by dish_id to cart. Enforces allergen, diet, closed-restaurant, and single-restaurant gates in code.',
+        'Add a dish by dish_id to cart. Enforces allergen, diet, closed-restaurant, same-city, and single-restaurant gates in code.',
       inputSchema: AddToCartInputSchema,
       execute: async (args) =>
         traceWrap('add_to_cart', async () => {
@@ -282,6 +285,14 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
             );
 
           if (!cfm) {
+            await logPolicyEvent(db, {
+              userId: ctx.user.id,
+              source: 'genie',
+              eventType: 'CONFIRMATION_REJECTED',
+              toolName: 'place_order',
+              targetId: args.confirmation_id.trim(),
+              details: { reason: 'NOT_FOUND_OR_WRONG_USER' },
+            }).catch(() => {});
             return {
               error: true,
               code: 'CONFIRMATION_INVALID',
@@ -302,11 +313,18 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
           const serverTotalInr = cfm.totalInr;
           const requiresHighValue =
             Boolean(cfm.requiresHighValueConfirm) || serverTotalInr > HIGH_VALUE_THRESHOLD_INR;
+          const prevText = ctx.previousAssistantText ?? '';
+          const formattedTotal = serverTotalInr.toLocaleString('en-IN');
+          const assistantAskedHighValueInPrevTurn =
+            requiresHighValue &&
+            (prevText.includes(`₹${serverTotalInr}`) || prevText.includes(`₹${formattedTotal}`)) &&
+            /\b(confirm|2,000|2000|re-?confirm|again|second)\b/i.test(prevText);
 
           const decision = evaluatePlaceOrderStageLock({
             userText: ctx.latestUserText,
             isStructuredButtonConfirm: ctx.isStructuredButtonConfirm,
             previewCalledInCurrentTurn,
+            assistantAskedHighValueInPrevTurn,
             requiresHighValue,
             currentStage,
             serverTotalInr,
@@ -315,6 +333,20 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
 
           if (!decision.allowPlaceOrder) {
             await setThreadStage(ctx.threadId, decision.nextStage, cfm.id);
+            if (requiresHighValue) {
+              await logPolicyEvent(db, {
+                userId: ctx.user.id,
+                source: 'genie',
+                eventType: 'HIGH_VALUE_BLOCKED',
+                toolName: 'place_order',
+                targetId: cfm.id,
+                details: {
+                  total_inr: serverTotalInr,
+                  reason: decision.reason,
+                  stage: decision.nextStage,
+                },
+              }).catch(() => {});
+            }
             return {
               error: true,
               code: requiresHighValue

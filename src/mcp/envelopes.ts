@@ -33,7 +33,6 @@ export function errToolResult(err: unknown): McpToolResponse {
     };
     return {
       content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
-      structuredContent: payload,
       isError: true,
     };
   }
@@ -46,7 +45,6 @@ export function errToolResult(err: unknown): McpToolResponse {
   };
   return {
     content: [{ type: 'text', text: JSON.stringify(payload, null, 2) }],
-    structuredContent: payload,
     isError: true,
   };
 }

@@ -24,6 +24,7 @@ import {
 } from '@/core/orders/simulator';
 import type { VegType } from '@/core/policy/normalize';
 import {
+  checkCityMatch,
   checkDishSafety,
   checkHighValueGate,
   checkRestaurantOrderable,
@@ -168,6 +169,28 @@ async function loadValidatedCartForCheckout(
     });
   }
 
+  const cityCheck = checkCityMatch(rest, user.city);
+  if (!cityCheck.ok) {
+    const safeAlternatives = await findSafeAlternatives(db, user, {
+      preferCuisine: rest.cuisine,
+    });
+    await recordAudit({
+      userId: user.id,
+      source,
+      eventType: 'CITY_MISMATCH_BLOCKED',
+      toolName,
+      targetId: rest.id,
+      details: { restaurant_city: rest.city, user_city: user.city },
+    });
+    throw new DomainError({
+      code: 'CITY_MISMATCH',
+      httpStatus: 422,
+      message: cityCheck.reason!,
+      violatedConstraints: ['CITY_MISMATCH'],
+      safeAlternatives,
+    });
+  }
+
   const subtotalInr = snapshot.reduce((sum, i) => sum + i.line_total_inr, 0);
   const deliveryFeeInr = calculateDeliveryFeeInr(subtotalInr);
   const totalInr = subtotalInr + deliveryFeeInr;
@@ -208,27 +231,30 @@ export async function previewOrder(
   const confirmationId = generateId('cfm', 10);
   const expiresAt = new Date(now.getTime() + CONFIRMATION_TTL_SECONDS * 1000);
 
-  // Supersede any prior ISSUED confirmations for this user
-  await db
-    .update(confirmations)
-    .set({ state: 'SUPERSEDED' })
-    .where(and(eq(confirmations.userId, user.id), eq(confirmations.state, 'ISSUED')));
+  // Atomically supersede any prior ISSUED confirmation and insert the new one
+  await db.transaction(async (tx) => {
+    const txDb = tx as unknown as AppDatabase;
+    await txDb
+      .update(confirmations)
+      .set({ state: 'SUPERSEDED' })
+      .where(and(eq(confirmations.userId, user.id), eq(confirmations.state, 'ISSUED')));
 
-  await db.insert(confirmations).values({
-    id: confirmationId,
-    userId: user.id,
-    restaurantId: checked.restaurant.id,
-    cartSnapshotJson: checked.snapshot,
-    cartHash: checked.cartHash,
-    subtotalInr: checked.subtotalInr,
-    deliveryFeeInr: checked.deliveryFeeInr,
-    totalInr: checked.totalInr,
-    etaMinutes: checked.etaMinutes,
-    deliveryAddress: user.delivery_address,
-    requiresHighValueConfirm: requiresHighValue,
-    state: 'ISSUED',
-    expiresAt,
-    createdAt: now,
+    await txDb.insert(confirmations).values({
+      id: confirmationId,
+      userId: user.id,
+      restaurantId: checked.restaurant.id,
+      cartSnapshotJson: checked.snapshot,
+      cartHash: checked.cartHash,
+      subtotalInr: checked.subtotalInr,
+      deliveryFeeInr: checked.deliveryFeeInr,
+      totalInr: checked.totalInr,
+      etaMinutes: checked.etaMinutes,
+      deliveryAddress: user.delivery_address,
+      requiresHighValueConfirm: requiresHighValue,
+      state: 'ISSUED',
+      expiresAt,
+      createdAt: now,
+    });
   });
 
   await logPolicyEvent(db, {

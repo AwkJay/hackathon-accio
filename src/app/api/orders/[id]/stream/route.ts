@@ -53,7 +53,7 @@ export async function GET(
       const maxDurationMs = 55_000;
       const startedAt = Date.now();
       const interval = setInterval(async () => {
-        if (closed || req.signal.aborted || Date.now() - startedAt > maxDurationMs) {
+        if (closed || req.signal.aborted) {
           closed = true;
           clearInterval(interval);
           try {
@@ -63,12 +63,29 @@ export async function GET(
           }
           return;
         }
+        if (Date.now() - startedAt > maxDurationMs) {
+          try {
+            controller.enqueue(encoder.encode(`event: reconnect\ndata: {"reason":"window_rollover"}\n\n`));
+          } catch {
+            // ignore
+          }
+          closed = true;
+          clearInterval(interval);
+          try {
+            controller.close();
+          } catch {
+            // ignore
+          }
+          return;
+        }
         try {
           const latest = await getOrderById(db, auth.user.id, id);
           const sig = `${latest.status}:${latest.events.length}`;
           if (sig !== lastSignature || latest.next_status_in_seconds !== null) {
             lastSignature = sig;
             push(latest);
+          } else {
+            controller.enqueue(encoder.encode(`: keepalive\n\n`));
           }
           if (latest.status === 'DELIVERED' || latest.status === 'CANCELLED') {
             closed = true;
@@ -97,6 +114,7 @@ export async function GET(
     headers: {
       'Content-Type': 'text/event-stream; charset=utf-8',
       'Cache-Control': 'no-cache, no-transform',
+      'X-Accel-Buffering': 'no',
       Connection: 'keep-alive',
     },
   });

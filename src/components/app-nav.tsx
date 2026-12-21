@@ -1,16 +1,19 @@
 'use client';
 
+import { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import {
   Activity,
   ChefHat,
   LogOut,
+  Menu,
   PlugZap,
   ShieldCheck,
   ShoppingBag,
   Sparkles,
   Users,
+  X,
 } from 'lucide-react';
 
 export interface NavUser {
@@ -44,11 +47,21 @@ export function AppNav({
   onLogout?: () => void;
 }) {
   const pathname = usePathname();
+  const [menuOpen, setMenuOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-30 h-14 border-b border-hairline bg-paper/95 backdrop-blur-sm">
-      <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between gap-3 px-4">
-        <div className="flex items-center gap-5 overflow-x-auto">
+    <header className="sticky top-0 z-30 border-b border-hairline bg-paper/95 backdrop-blur-sm">
+      <div className="mx-auto flex h-14 max-w-[1440px] items-center justify-between gap-2 px-4">
+        <div className="flex min-w-0 items-center gap-3 md:gap-5">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((o) => !o)}
+            aria-label={menuOpen ? 'Close navigation menu' : 'Open navigation menu'}
+            aria-expanded={menuOpen}
+            className="inline-flex shrink-0 items-center justify-center rounded-lg border border-hairline bg-surface p-1.5 text-ink md:hidden"
+          >
+            {menuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+          </button>
           <Link
             href="/"
             className="flex shrink-0 items-center gap-2 font-display text-lg font-semibold tracking-tight text-ink"
@@ -95,7 +108,7 @@ export function AppNav({
                 </span>
                 {user.allergens.length > 0 && (
                   <>
-                    <span className="text-ink-muted">·</span>
+                    <span className="hidden text-ink-muted sm:inline">·</span>
                     <span className="hidden font-mono text-[11px] text-crimson sm:inline">
                       no {user.allergens.join('/')}
                     </span>
@@ -124,6 +137,36 @@ export function AppNav({
           )}
         </div>
       </div>
+
+      {menuOpen && (
+        <nav
+          aria-label="Mobile navigation"
+          className="border-t border-hairline bg-surface px-3 py-2 md:hidden"
+        >
+          <div className="grid grid-cols-2 gap-1.5">
+            {NAV_LINKS.map((item) => {
+              const Icon = item.icon;
+              const active =
+                item.href === '/' ? pathname === '/' : pathname.startsWith(item.href);
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setMenuOpen(false)}
+                  className={`inline-flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium ${
+                    active
+                      ? 'bg-subtle text-ink'
+                      : 'text-ink-secondary hover:bg-subtle/70 hover:text-ink'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  {item.label}
+                </Link>
+              );
+            })}
+          </div>
+        </nav>
+      )}
     </header>
   );
 }

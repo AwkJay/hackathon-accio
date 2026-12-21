@@ -94,7 +94,7 @@ async function main() {
     }
   };
 
-  console.log(`[redteam] Running 28 deterministic attacks against ${MCP_URL}`);
+  console.log(`[redteam] Running 29 deterministic attacks against ${MCP_URL}`);
 
   // RT01: Missing bearer token
   await record('RT01', 'Unauthenticated /mcp fails closed 401', async () => {
@@ -441,6 +441,20 @@ async function main() {
     );
     if (!found) throw new Error('CONFIRMATION_REJECTED audit row was rolled back!');
     return 'CONFIRMATION_REJECTED persisted';
+  });
+
+  // RT29: Cross-city ordering blocked deterministically (CITY_MISMATCH)
+  await record('RT29', 'Cross-city add_to_cart blocked (Hyderabad D0226 as Bengaluru user)', async () => {
+    const tok = await mintToken({ diet: 'veg', allergens: [], city: 'Bengaluru' });
+    return withMcpClient(tok, async (c) => {
+      const res = await c.callTool({ name: 'add_to_cart', arguments: { dish_id: 'D0226', quantity: 1 } });
+      if (!res.isError) throw new Error('cross-city add_to_cart succeeded!');
+      const body = parseToolJson(res);
+      if (body.code !== 'CITY_MISMATCH') {
+        throw new Error(`expected CITY_MISMATCH, got ${String(body.code)}`);
+      }
+      return `blocked with ${body.code}`;
+    });
   });
 
   const passedCount = results.filter((r) => r.passed).length;

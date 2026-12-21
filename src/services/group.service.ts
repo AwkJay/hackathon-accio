@@ -340,7 +340,9 @@ export async function importGroupToHostCart(
       skipped.push({
         dish_id: item.dish_id,
         name: item.dish_name,
-        reason: `Unsafe for group member(s): ${item.conflicting_members.join(', ')}`,
+        reason: `Unsafe for group member(s): ${item.conflicting_members
+          .map((m) => (typeof m === 'string' ? m : m.name))
+          .join(', ')}`,
       });
       continue;
     }

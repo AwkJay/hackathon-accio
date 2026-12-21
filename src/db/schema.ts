@@ -225,7 +225,7 @@ export const orders = pgTable(
     confirmationId: text('confirmation_id')
       .notNull()
       .unique()
-      .references(() => confirmations.id, { onDelete: 'restrict' }),
+      .references(() => confirmations.id, { onDelete: 'no action' }),
     status: text('status').notNull().default('PLACED'),
     itemsJson: jsonb('items_json').$type<CartSnapshotItem[]>().notNull(),
     subtotalInr: integer('subtotal_inr').notNull(),

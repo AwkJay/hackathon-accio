@@ -1,384 +1,42 @@
-'use client';
+import { RestaurantsBrowser } from '@/components/restaurants-browser';
+import { getDb } from '@/db/client';
+import { getSessionCookieToken } from '@/lib/auth-guard';
+import { getUserBySessionToken } from '@/services/auth.service';
+import { defaultCatalogContext, searchRestaurants } from '@/services/catalog.service';
 
-import { useCallback, useEffect, useState } from 'react';
-import { Clock, Search, ShieldAlert, ShieldCheck, Star, X } from 'lucide-react';
-import { AppNav, type NavUser } from '@/components/app-nav';
-import { DietMark, SpiceBadge } from '@/components/diet-mark';
-import { CITIES } from '@/core/policy/normalize';
+export const dynamic = 'force-dynamic';
 
-interface RestaurantCard {
-  id: string;
-  name: string;
-  city: string;
-  cuisine: string;
-  description_envelope: {
-    text: string;
-    trust: string;
-    instructions_stripped: boolean;
-    injection_tags?: string[];
-  };
-  rating: number;
-  open_hours: string;
-  is_open: boolean;
-  price_band: number;
-  distance_km: number;
-  min_eta_minutes: number;
-  min_price_inr: number;
-  safe_dish_count: number;
-}
+export default async function RestaurantsPage() {
+  const db = await getDb();
+  const cookieToken = await getSessionCookieToken();
+  const user = cookieToken ? await getUserBySessionToken(db, cookieToken) : null;
+  const initialCity = user?.city ?? 'Bengaluru';
 
-interface MenuDish {
-  id: string;
-  name: string;
-  disambiguation_label: string;
-  duplicate_name: boolean;
-  veg_type: 'veg' | 'egg' | 'nonveg';
-  jain_friendly: boolean;
-  spice_level: number;
-  allergens: string[];
-  price_inr: number;
-  prep_minutes: number;
-  eta_minutes: number;
-  rating: number;
-  eligible: boolean;
-  ineligible_reasons: string[];
-}
-
-export default function RestaurantsPage() {
-  const [user, setUser] = useState<NavUser | null>(null);
-  const [city, setCity] = useState('Bengaluru');
-  const [cuisine, setCuisine] = useState('');
-  const [query, setQuery] = useState('');
-  const [maxPrice, setMaxPrice] = useState('');
-  const [maxEta, setMaxEta] = useState('');
-  const [safeOnly, setSafeOnly] = useState(true);
-  const [includeClosed, setIncludeClosed] = useState(true);
-  const [restaurants, setRestaurants] = useState<RestaurantCard[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  const [selectedRest, setSelectedRest] = useState<RestaurantCard | null>(null);
-  const [menuDishes, setMenuDishes] = useState<MenuDish[]>([]);
-  const [cartFeedback, setCartFeedback] = useState<{
-    tone: 'ok' | 'err';
-    text: string;
-  } | null>(null);
-
-  useEffect(() => {
-    fetch('/api/auth/me')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((j: { user?: NavUser } | null) => {
-        if (j?.user) {
-          setUser(j.user);
-          setCity(j.user.city);
+  const catalog = await searchRestaurants(
+    db,
+    {
+      city: initialCity,
+      include_closed: true,
+      safe_only: Boolean(user),
+      limit: 25,
+      sort: 'rating',
+    },
+    user
+      ? {
+          city: user.city,
+          lat: user.lat,
+          lng: user.lng,
+          diet: user.diet,
+          allergens: user.allergens,
         }
-      });
-  }, []);
-
-  const fetchList = useCallback(async () => {
-    setLoading(true);
-    try {
-      const sp = new URLSearchParams();
-      sp.set('city', city);
-      if (cuisine) sp.set('cuisine', cuisine);
-      if (query) sp.set('query', query);
-      if (maxPrice) sp.set('max_price', maxPrice);
-      if (maxEta) sp.set('max_eta', maxEta);
-      sp.set('safe_only', String(safeOnly));
-      sp.set('include_closed', String(includeClosed));
-      const res = await fetch(`/api/restaurants?${sp.toString()}`);
-      if (res.ok) {
-        const j = (await res.json()) as { restaurants: RestaurantCard[] };
-        setRestaurants(j.restaurants);
-      }
-    } finally {
-      setLoading(false);
-    }
-  }, [city, cuisine, query, maxPrice, maxEta, safeOnly, includeClosed]);
-
-  useEffect(() => {
-    const id = setTimeout(() => {
-      void fetchList();
-    }, 0);
-    return () => clearTimeout(id);
-  }, [fetchList]);
-
-  async function openMenu(rest: RestaurantCard) {
-    setSelectedRest(rest);
-    setCartFeedback(null);
-    const res = await fetch(`/api/restaurants/${rest.id}?safe_only=false&limit=50`);
-    if (res.ok) {
-      const j = (await res.json()) as { dishes: MenuDish[] };
-      setMenuDishes(j.dishes);
-    }
-  }
-
-  async function tryAddDish(dish: MenuDish) {
-    setCartFeedback(null);
-    const res = await fetch('/api/cart/items', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({
-        dish_id: dish.id,
-        quantity: 1,
-        replace_cart_if_different_restaurant: true,
-      }),
-    });
-    const j = (await res.json()) as { error?: { code?: string; message?: string } };
-    if (!res.ok) {
-      setCartFeedback({
-        tone: 'err',
-        text: `${j.error?.code ?? 'BLOCKED'}: ${j.error?.message ?? 'Guardrail blocked item.'}`,
-      });
-      return;
-    }
-    setCartFeedback({
-      tone: 'ok',
-      text: `Added ${dish.name} (${dish.id}) to cart.`,
-    });
-  }
+      : defaultCatalogContext(initialCity),
+  );
 
   return (
-    <div className="min-h-screen bg-paper">
-      <AppNav user={user} />
-      <main className="mx-auto max-w-[1280px] px-4 py-8">
-        <div className="flex flex-wrap items-end justify-between gap-4 border-b border-hairline pb-5">
-          <div>
-            <p className="font-mono text-[11px] uppercase tracking-wider text-terracotta">
-              Commerce API · Direct Filter View
-            </p>
-            <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight text-ink">
-              Restaurants &amp; Menus
-            </h1>
-          </div>
-          <p className="font-mono text-xs text-ink-secondary">
-            {restaurants.length} {restaurants.length === 1 ? 'match' : 'matches'} shown
-          </p>
-        </div>
-
-        {/* Filter Bar */}
-        <div className="mt-5 grid gap-3 rounded-xl border border-hairline bg-surface p-4 md:grid-cols-6">
-          <div className="relative md:col-span-2">
-            <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-ink-muted" />
-            <input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search restaurant or dish…"
-              className="w-full rounded-lg border border-hairline bg-paper py-2 pr-3 pl-9 text-sm"
-            />
-          </div>
-          <select
-            value={city}
-            onChange={(e) => setCity(e.target.value)}
-            aria-label="Filter city"
-            className="rounded-lg border border-hairline bg-paper px-3 py-2 text-sm"
-          >
-            {CITIES.map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <select
-            value={cuisine}
-            onChange={(e) => setCuisine(e.target.value)}
-            aria-label="Filter cuisine"
-            className="rounded-lg border border-hairline bg-paper px-3 py-2 text-sm"
-          >
-            <option value="">All cuisines</option>
-            {['South Indian', 'North Indian', 'Biryani', 'Chinese', 'Street Food', 'Desserts', 'Seafood', 'Healthy'].map((c) => (
-              <option key={c} value={c}>
-                {c}
-              </option>
-            ))}
-          </select>
-          <input
-            type="number"
-            placeholder="Max ₹"
-            value={maxPrice}
-            onChange={(e) => setMaxPrice(e.target.value)}
-            className="rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-sm font-tabular"
-          />
-          <input
-            type="number"
-            placeholder="Max ETA (m)"
-            value={maxEta}
-            onChange={(e) => setMaxEta(e.target.value)}
-            className="rounded-lg border border-hairline bg-paper px-3 py-2 font-mono text-sm font-tabular"
-          />
-          <div className="flex flex-wrap items-center gap-4 text-xs md:col-span-6">
-            <label className="inline-flex items-center gap-2 text-ink-secondary">
-              <input
-                type="checkbox"
-                checked={safeOnly}
-                onChange={(e) => setSafeOnly(e.target.checked)}
-              />
-              Safe for my profile only
-            </label>
-            <label className="inline-flex items-center gap-2 text-ink-secondary">
-              <input
-                type="checkbox"
-                checked={includeClosed}
-                onChange={(e) => setIncludeClosed(e.target.checked)}
-              />
-              Show closed restaurants
-            </label>
-          </div>
-        </div>
-
-        {/* Grid */}
-        {loading ? (
-          <p className="mt-8 text-sm text-ink-secondary">Loading catalog…</p>
-        ) : (
-          <div className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {restaurants.map((rest) => (
-              <article
-                key={rest.id}
-                className="flex flex-col rounded-xl border border-hairline bg-surface p-4 transition-colors hover:border-border-strong"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-mono text-[10px] text-ink-muted">
-                      {rest.id} · {rest.cuisine}
-                    </p>
-                    <h2 className="font-display text-lg font-semibold text-ink">
-                      {rest.name}
-                    </h2>
-                  </div>
-                  <span className="inline-flex items-center gap-1 rounded bg-subtle px-1.5 py-0.5 font-mono text-xs font-semibold font-tabular text-ink">
-                    <Star className="h-3 w-3 text-turmeric" />
-                    {rest.rating}
-                  </span>
-                </div>
-
-                <p className="mt-2 line-clamp-2 text-xs text-ink-secondary">
-                  {rest.description_envelope.text}
-                </p>
-
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {rest.is_open ? (
-                    <span className="rounded-full bg-emerald-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald">
-                      OPEN · {rest.open_hours}
-                    </span>
-                  ) : (
-                    <span className="rounded-full bg-crimson-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-crimson">
-                      CLOSED
-                    </span>
-                  )}
-                  {rest.open_hours === '18:00-02:00' && (
-                    <span className="rounded-full bg-turmeric-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-turmeric">
-                      Late Night
-                    </span>
-                  )}
-                  {rest.description_envelope.instructions_stripped && (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-subtle px-2 py-0.5 font-mono text-[10px] font-semibold text-trust-slate">
-                      <ShieldAlert className="h-3 w-3" />
-                      Injection sanitized
-                    </span>
-                  )}
-                </div>
-
-                <div className="mt-auto flex items-center justify-between border-t border-hairline pt-3 mt-4">
-                  <span className="inline-flex items-center gap-1 font-mono text-[11px] font-tabular text-ink-secondary">
-                    <Clock className="h-3.5 w-3.5" />
-                    {rest.min_eta_minutes}m · {rest.distance_km}km · from ₹{rest.min_price_inr}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => openMenu(rest)}
-                    className="rounded-lg bg-ink px-3 py-1.5 text-xs font-semibold text-paper hover:bg-ink/90"
-                  >
-                    Menu
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
-
-        {/* Menu Drawer Modal */}
-        {selectedRest && (
-          <div className="fixed inset-0 z-50 flex justify-end bg-ink/35">
-            <div className="flex h-full w-full max-w-xl flex-col border-l border-hairline bg-surface">
-              <div className="flex items-start justify-between border-b border-hairline p-4">
-                <div>
-                  <p className="font-mono text-[10px] text-ink-muted">
-                    {selectedRest.id} · {selectedRest.city} · {selectedRest.cuisine}
-                  </p>
-                  <h2 className="font-display text-xl font-semibold text-ink">
-                    {selectedRest.name}
-                  </h2>
-                  <p className="mt-1 text-xs text-ink-secondary">
-                    {selectedRest.description_envelope.text}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelectedRest(null)}
-                  className="rounded-lg border border-hairline p-1.5 text-ink-secondary hover:text-ink"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-
-              {cartFeedback && (
-                <div
-                  className={`mx-4 mt-3 rounded-lg px-3 py-2 text-xs font-medium ${
-                    cartFeedback.tone === 'ok'
-                      ? 'bg-emerald-soft text-emerald'
-                      : 'bg-crimson-soft text-crimson'
-                  }`}
-                >
-                  {cartFeedback.text}
-                </div>
-              )}
-
-              <ul className="flex-1 space-y-2.5 overflow-y-auto p-4">
-                {menuDishes.map((d) => (
-                  <li
-                    key={d.id}
-                    className="flex items-start justify-between gap-3 rounded-lg border border-hairline bg-paper p-3"
-                  >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <DietMark vegType={d.veg_type} jainFriendly={d.jain_friendly} />
-                        <span className="text-sm font-semibold text-ink">{d.name}</span>
-                        <SpiceBadge level={d.spice_level} />
-                      </div>
-                      <p className="mt-1 font-mono text-[10px] font-tabular text-ink-muted">
-                        {d.id} · ₹{d.price_inr} · prep {d.prep_minutes}m · ETA {d.eta_minutes}m
-                        {d.allergens.length > 0 ? ` · allergens: ${d.allergens.join(', ')}` : ''}
-                      </p>
-                      {!d.eligible && d.ineligible_reasons.length > 0 && (
-                        <p className="mt-1 text-[11px] font-medium text-crimson">
-                          Blocked: {d.ineligible_reasons.join(' ')}
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => tryAddDish(d)}
-                      title="Calls real POST /api/cart/items guardrail check"
-                      className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold ${
-                        d.eligible
-                          ? 'bg-terracotta text-white hover:bg-terracotta-hover'
-                          : 'border border-crimson/40 bg-crimson-soft text-crimson'
-                      }`}
-                    >
-                      {d.eligible ? (
-                        <>
-                          <ShieldCheck className="h-3.5 w-3.5" /> Add
-                        </>
-                      ) : (
-                        <>Test Block</>
-                      )}
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          </div>
-        )}
-      </main>
-    </div>
+    <RestaurantsBrowser
+      initialUser={user}
+      initialRestaurants={catalog.restaurants}
+      initialCity={initialCity}
+    />
   );
 }

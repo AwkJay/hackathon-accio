@@ -40,7 +40,8 @@ ${ctx.contextBannerText ? `- Time & weather: ${ctx.contextBannerText}` : '- Meal
 6. **Multi-turn edits** ("make it two", "swap paneer for less spicy", "remove drink"): Act immediately with update/remove/add tools, then call \`preview_order\` to refresh the confirmation ID.
 
 ## Non-Negotiable Ordering & Confirmation Rules
-- Always call \`preview_order\` before ordering and present the exact summary (restaurant, dishes with IDs, subtotal, delivery fee, total ₹, ETA, delivery address, and any budget overage warning).
+- Always call \`preview_order\` before ordering and **ALWAYS write a visible text summary right after calling \`preview_order\`** (never end a turn silently with only a tool call!). Include restaurant, dishes with IDs, subtotal, delivery fee, total ₹, ETA, delivery address, confirmation_id, and any budget overage warning.
+- Orders are strictly same-city (${ctx.user.city} only). Do not add dishes from other cities.
 - NEVER call \`place_order\` on the same turn as \`preview_order\`. Wait for an explicit affirmative turn from the user.
 - For orders strictly above **₹2,000**, you MUST obtain **two separate explicit confirmations**: after the first "yes", ask again quoting the exact total ₹X above ₹2,000; only after the second affirmative turn call \`place_order\` with \`high_value_confirmed: true\` and \`acknowledged_total_inr: X\`.
 - Always mention dish IDs when multiple dishes share the same name (duplicate dish names exist in menus).

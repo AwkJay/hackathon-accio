@@ -125,7 +125,7 @@ export const BOOTSTRAP_SQL_STATEMENTS: readonly string[] = [
     id text PRIMARY KEY,
     user_id text NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     restaurant_id text NOT NULL REFERENCES restaurants(id) ON DELETE RESTRICT,
-    confirmation_id text NOT NULL UNIQUE REFERENCES confirmations(id) ON DELETE RESTRICT,
+    confirmation_id text NOT NULL UNIQUE REFERENCES confirmations(id) ON DELETE NO ACTION,
     status text NOT NULL DEFAULT 'PLACED',
     items_json jsonb NOT NULL,
     subtotal_inr integer NOT NULL,

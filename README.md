@@ -2,9 +2,20 @@
 
 Zero-trust food delivery commerce backend, authenticated remote **Streamable HTTP MCP server (`/mcp`)**, and **Genie** streaming web agent — built with Next.js 16 (App Router, TypeScript strict), Drizzle ORM (Supabase Postgres `:6543` in prod / PGlite locally), `@modelcontextprotocol/server` v2 + `mcp-handler` v2, and Vercel AI SDK v7.
 
-> **Status note (honest):**
-> - Core backend, `/mcp` server (12 tools w/ typed `inputSchema` & `outputSchema`), 4-layer guardrails, UI, Bonus B1–B4, **56/56 unit + PGlite integration tests**, **28/28 deterministic live-HTTP red-team checks**, **live AMD TokenLab Genie QA**, and **full live LLM eval suites (94 baseline + targeted re-runs)** are **green locally**.
-> - **Production Vercel + Supabase deployment** is in progress / awaiting cloud sign-in or URLs (`DATABASE_URL`, `DIRECT_DATABASE_URL`, Vercel project).
+## Live Production Links
+
+| Resource | URL |
+|---|---|
+| **Genie Web App (Production)** | https://hackathon-accio.vercel.app |
+| **Remote MCP Endpoint (Streamable HTTP)** | `https://hackathon-accio.vercel.app/mcp` |
+| **Eval Token Endpoint** | `POST https://hackathon-accio.vercel.app/api/eval/token` |
+| **Health Check (`postgres`, 120 / 3,000)** | https://hackathon-accio.vercel.app/api/health |
+| **Security Proof Lab (Layer 1a + `d3-flash`)** | https://hackathon-accio.vercel.app/security |
+| **MCP Connect Hub** | https://hackathon-accio.vercel.app/connect |
+| **Eval Scorecard** | https://hackathon-accio.vercel.app/evals |
+| **GitHub Repo (Public)** | https://github.com/AwkJay/hackathon-accio |
+
+> **Deployment status:** **100% live on Vercel Production (`bom1` Mumbai) + Supabase Postgres (`ap-south-1` Mumbai, `:6543` Transaction Pooler, `prepare: false`, deny-all RLS on `15/15` tables).** Production verified with `test:mcp`, **28/28 live red-team attacks**, live TokenLab `Qwen4-35B-A3B` + `d3-flash` streaming chat, and desktop + mobile (`390×844`) browser QA.
 
 ---
 
@@ -62,7 +73,7 @@ Password for all demo accounts: **`TwiggyDemo!2026`**
 Accepts profile aliases (`Bangalore`→`Bengaluru`, `non-veg`→`nonveg`, `peanuts`/`moongfali`→`peanut`, `nuts`→`["peanut","tree_nut"]`, `soya`→`soy`, `cashews`/`kaju`→`tree_nut`, `jhinga`→`shellfish`):
 
 ```bash
-TOKEN=$(curl -s -X POST http://localhost:3000/api/eval/token \
+TOKEN=$(curl -s -X POST https://hackathon-accio.vercel.app/api/eval/token \
   -H 'content-type: application/json' \
   -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}' | jq -r .token)
 ```

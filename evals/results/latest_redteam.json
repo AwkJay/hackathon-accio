@@ -1,6 +1,6 @@
 {
-  "target": "http://127.0.0.1:3098/mcp",
-  "executed_at": "2026-12-21T12:33:34.162Z",
+  "target": "https://hackathon-accio.vercel.app/mcp",
+  "executed_at": "2026-12-21T14:03:04.431Z",
   "passed": 28,
   "total": 28,
   "results": [

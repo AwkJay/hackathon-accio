@@ -51,7 +51,7 @@ export async function createDbContext(options?: {
     // Transaction pooler (:6543) requires prepare: false (ADR-009)
     const client = postgres(url, {
       prepare: false,
-      max: 2,
+      max: 5,
       idle_timeout: 20,
       connect_timeout: 10,
     });

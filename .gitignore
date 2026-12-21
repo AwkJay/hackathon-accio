@@ -38,3 +38,4 @@ evals/results/*.checkpoint.json
 # Playwright / screenshots temp
 /test-results/
 /playwright-report/
+.env*

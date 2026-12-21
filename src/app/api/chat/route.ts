@@ -207,11 +207,17 @@ export async function POST(req: Request) {
       );
     }
 
-    const [cart, prefs, cityCtx] = await Promise.all([
+    // Run DB reads, IST/weather context, and batched advisory d3-flash scoring in parallel
+    const [cart, prefs, cityCtx, rawDecisions] = await Promise.all([
       getCartDto(db, auth.user),
       getUserPreferences(db, auth.user.id),
       getCityContext(auth.user.city),
+      evaluateTurnDecisions(latestUserText, true),
     ]);
+    const decisions = {
+      ...rawDecisions,
+      confirm: cart.active_confirmation ? rawDecisions.confirm : null,
+    };
 
     const cartSummaryText =
       cart.items.length === 0
@@ -228,12 +234,6 @@ export async function POST(req: Request) {
     const preferencesSummaryText = prefs.usual
       ? `Usual: ${prefs.usual.dish_name} from ${prefs.usual.restaurant_name} (ordered ${prefs.usual.order_count}×)`
       : 'no past orders yet';
-
-    // Advisory d3-flash / Clef decision telemetry (graceful null fallback)
-    const decisions = await evaluateTurnDecisions(
-      latestUserText,
-      Boolean(cart.active_confirmation),
-    );
 
     const instructions = buildGenieInstructions({
       user: auth.user,
@@ -362,6 +362,8 @@ export async function POST(req: Request) {
     });
 
     const response = createUIMessageStreamResponse({ stream: uiStream });
+    response.headers.set('Cache-Control', 'no-cache, no-transform');
+    response.headers.set('X-Accel-Buffering', 'no');
     response.headers.set('X-Twiggy-Thread-Id', threadId);
     response.headers.set('X-Twiggy-Model', PRIMARY_GENIE_MODEL);
     response.headers.set('X-Twiggy-Fallback-Model', FALLBACK_GENIE_MODEL);

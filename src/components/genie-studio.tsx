@@ -559,11 +559,11 @@ export function GenieStudio({
         onLogout={handleLogout}
       />
 
-      <main className="mx-auto grid w-full max-w-[1440px] flex-1 gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <main className="mx-auto grid w-full max-w-[1440px] min-w-0 flex-1 gap-4 p-3 sm:p-4 lg:grid-cols-[minmax(0,1fr)_360px]">
         {/* Left/Main Pane: Streaming Genie Chat */}
         <section
           aria-label="Genie chat studio"
-          className="flex min-h-[calc(100vh-5.5rem)] flex-col rounded-xl border border-hairline bg-surface"
+          className="flex min-h-[calc(100vh-5.5rem)] min-w-0 flex-col overflow-hidden rounded-xl border border-hairline bg-surface"
         >
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline px-4 py-3">
             <div className="flex items-center gap-2">
@@ -595,6 +595,14 @@ export function GenieStudio({
                   {contextChip}
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setMobileCartOpen(true)}
+                className="inline-flex items-center gap-1.5 rounded-full bg-terracotta px-2.5 py-1 font-mono text-[10px] font-semibold text-white lg:hidden"
+              >
+                <ShoppingBag className="h-3 w-3" />
+                Cart ({cart?.item_count ?? 0}) · ₹{cart?.total_inr ?? 0}
+              </button>
               {messages.length > 0 && (
                 <button
                   type="button"
@@ -686,10 +694,19 @@ export function GenieStudio({
                       : 'border border-hairline bg-paper text-ink'
                   }`}
                 >
+                  {m.role === 'assistant' &&
+                    !m.parts.some((p) => p.type === 'text' && p.text.trim().length > 0) &&
+                    !m.parts.some((p) => p.type.startsWith('tool-')) &&
+                    (status === 'submitted' || status === 'streaming') && (
+                      <div className="flex items-center gap-2 font-mono text-[11px] text-ink-muted">
+                        <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-terracotta" />
+                        Thinking &amp; checking safety gates…
+                      </div>
+                    )}
                   {m.parts.map((part, idx) => {
                     if (part.type === 'text') {
                       return (
-                        <div key={idx} className="whitespace-pre-wrap">
+                        <div key={idx} className="whitespace-pre-wrap break-words">
                           {part.text}
                         </div>
                       );
@@ -708,6 +725,16 @@ export function GenieStudio({
               </div>
             ))}
 
+            {status === 'submitted' &&
+              (messages.length === 0 || messages[messages.length - 1]?.role === 'user') && (
+                <div className="flex justify-start">
+                  <div className="flex items-center gap-2 rounded-xl border border-hairline bg-paper px-4 py-3 font-mono text-[11px] text-ink-muted">
+                    <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-terracotta" />
+                    Thinking &amp; scoring request with d3-flash…
+                  </div>
+                </div>
+              )}
+
             {chatError && (
               <div className="rounded-lg border border-crimson/30 bg-crimson-soft px-4 py-3 text-xs text-crimson">
                 {chatError.message ||
@@ -721,27 +748,29 @@ export function GenieStudio({
               e.preventDefault();
               handleSubmitPrompt();
             }}
-            className="flex items-center gap-2 border-t border-hairline px-3 py-3"
+            className="flex min-w-0 flex-wrap items-center gap-2 border-t border-hairline px-3 py-3 sm:flex-nowrap"
           >
             <VoiceControls
               onTranscript={(text) => setInput(text)}
               lastAssistantText={lastAssistantText}
             />
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Ask for spicy veg under ₹300, swap items, or confirm…"
-              className="flex-1 rounded-lg border border-hairline bg-paper px-3 py-2 text-sm text-ink placeholder:text-ink-muted"
-            />
-            <button
-              type="submit"
-              disabled={!input.trim() || status === 'streaming' || status === 'submitted'}
-              aria-label="Send message"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-terracotta px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-terracotta-hover disabled:opacity-50"
-            >
-              <Send className="h-3.5 w-3.5" />
-              Send
-            </button>
+            <div className="flex min-w-0 flex-1 items-center gap-2">
+              <input
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                placeholder="Ask for spicy veg under ₹300, swap items, or confirm…"
+                className="min-w-0 flex-1 rounded-lg border border-hairline bg-paper px-3 py-2 text-sm text-ink placeholder:text-ink-muted"
+              />
+              <button
+                type="submit"
+                disabled={!input.trim() || status === 'streaming' || status === 'submitted'}
+                aria-label="Send message"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-terracotta px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-terracotta-hover disabled:opacity-50 sm:px-4"
+              >
+                <Send className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Send</span>
+              </button>
+            </div>
           </form>
         </section>
 
@@ -760,15 +789,7 @@ export function GenieStudio({
         </div>
       </main>
 
-      {/* Mobile floating cart pill */}
-      <button
-        type="button"
-        onClick={() => setMobileCartOpen(true)}
-        className="fixed right-4 bottom-4 z-40 inline-flex items-center gap-2 rounded-full bg-terracotta px-4 py-2.5 text-xs font-semibold text-white shadow-lg lg:hidden"
-      >
-        <ShoppingBag className="h-4 w-4" />
-        Cart ({cart?.item_count ?? 0}) · ₹{cart?.total_inr ?? 0}
-      </button>
+      {/* Mobile cart button now sits cleanly in Studio header to avoid overlapping composer */}
 
       {mobileCartOpen && (
         <div className="fixed inset-0 z-50 flex flex-col justify-end bg-ink/40 lg:hidden">

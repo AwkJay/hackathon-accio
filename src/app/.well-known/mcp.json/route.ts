@@ -30,6 +30,7 @@ export function GET() {
         },
       },
       tools_schema_url: `${BASE_URL}/api/mcp-tools`,
+      openapi_url: `${BASE_URL}/api/openapi.json`,
       required_tools: [
         'search_restaurants',
         'get_menu',
@@ -58,6 +59,9 @@ export function GET() {
         connect_page: `${BASE_URL}/connect`,
         security_lab: `${BASE_URL}/security`,
         evals: `${BASE_URL}/evals`,
+        about: `${BASE_URL}/about`,
+        contact: `${BASE_URL}/contact`,
+        privacy: `${BASE_URL}/privacy`,
       },
     },
     {

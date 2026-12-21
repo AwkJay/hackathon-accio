@@ -18,6 +18,7 @@ import { AppNav, type NavUser } from '@/components/app-nav';
 import { AuthPanel } from '@/components/auth-panel';
 import { CartRail, type CartDto } from '@/components/cart-rail';
 import { ProfileDrawer } from '@/components/profile-drawer';
+import { SiteFooter } from '@/components/site-footer';
 import { VoiceControls } from '@/components/voice-controls';
 
 interface PreferencesDto {
@@ -772,6 +773,7 @@ export function GenieStudio({
             <AuthPanel headingLevel="h2" onSuccess={refreshData} />
           </div>
         </main>
+        <SiteFooter />
       </div>
     );
   }

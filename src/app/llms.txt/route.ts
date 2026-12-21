@@ -30,6 +30,7 @@ Use Twiggy Genie when an AI assistant or automated evaluator needs to:
 - **Public Machine-Readable Metadata:**
   - MCP Server Card: \`${BASE_URL}/.well-known/mcp.json\`
   - Full Zod-Derived Tool Schemas (JSON): \`${BASE_URL}/api/mcp-tools\`
+  - OpenAPI 3.1 REST Specification: \`${BASE_URL}/api/openapi.json\`
   - Health Check: \`${BASE_URL}/api/health\`
   - Sitemap: \`${BASE_URL}/sitemap.xml\`
 
@@ -62,6 +63,7 @@ Intentionally absent (security-by-absence): \`update_delivery_address\`, \`overr
 - [Group Orders](${BASE_URL}/group): Shared link ordering with strictest-diet merge and union-allergen conflict checks.
 - [Eval & Red-Team Scorecard](${BASE_URL}/evals): Committed deterministic red-team (29/29) and real AMD TokenLab benchmark snapshots.
 - [MCP Hub](${BASE_URL}/connect): Personal bearer token minting, Cursor/Claude Desktop JSON config, and eval token \`curl\` contract.
+- [About](${BASE_URL}/about) · [Contact](${BASE_URL}/contact) · [Privacy](${BASE_URL}/privacy): Project scope, technical contact (\`demo@twiggy.demo\`), and data handling details.
 
 ## Demo Accounts (Password: \`TwiggyDemo!2026\`)
 

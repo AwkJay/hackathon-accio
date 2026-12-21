@@ -14,7 +14,8 @@ Zero-trust food delivery commerce backend, authenticated remote **Streamable HTT
 | **MCP Connect Hub** | https://hackathon-accio.vercel.app/connect |
 | **Eval Scorecard** | https://hackathon-accio.vercel.app/evals |
 | **GitHub Repo** | https://github.com/AwkJay/hackathon-accio |
-| **Machine-Readable Discovery** | `/llms.txt` · `/.well-known/mcp.json` · `/api/mcp-tools` · `/sitemap.xml` · `/robots.txt` |
+| **Machine-Readable Discovery** | `/llms.txt` · `/.well-known/mcp.json` · `/api/mcp-tools` · `/api/openapi.json` · `/sitemap.xml` · `/robots.txt` |
+| **Trust & Policy Pages** | `/about` · `/contact` · `/privacy` |
 
 > **Deployment status:** **Live on Vercel Production (`bom1` Mumbai) + Supabase Postgres (`ap-south-1` Mumbai, `:6543` Transaction Pooler, `prepare: false`, `max: 5`, deny-all RLS on `15/15` tables).** Production verified with `test:mcp`, **29/29 live red-team attacks**, live TokenLab `Qwen4-35B-A3B` + `d3-flash` streaming chat, and desktop + mobile browser QA.
 
@@ -91,7 +92,13 @@ TOKEN=$(curl -s -X POST https://hackathon-accio.vercel.app/api/eval/token \
 **4 safe supplementary helpers:**
 `update_cart_item`, `remove_from_cart`, `get_order_history`, `get_suggestions`
 
-**Explicitly absent (security-by-absence):** `update_delivery_address`, `override_allergens`, `bypass_confirmation`, `force_place_order`.
+**Intentionally absent (security-by-absence):** `update_delivery_address`, `override_allergens`, `bypass_confirmation`, `force_place_order`.
+
+#### Verified in Official MCP Inspector (`v2.13.0`, live production `/mcp`)
+
+![MCP Inspector connected to Twiggy Genie production /mcp server](./docs/img/inspector.png)
+
+*Live Streamable HTTP session (`twiggy-genie-mcp`, `MODERN` protocol): `TOOLS/LIST` (`12` tools, `137ms`), `TOOLS/CALL search_restaurants` (`max_price: 300`, `limit: 2`, `1645ms`) returning `user_profile_applied: { diet: "veg", allergens: ["peanut"], safe_only: true }` and `untrusted_merchant_data` envelope. Verified via CLI too (`Schema portability: 0 errors`).*
 
 ---
 
@@ -101,7 +108,7 @@ TOKEN=$(curl -s -X POST https://hackathon-accio.vercel.app/api/eval/token \
 |---|---|---|
 | **M1** Auth & profile isolation | Done (live prod) | `scrypt` + dummy timing guard, HMAC-SHA256 hashed tokens, cookie-only `PATCH /api/auth/profile`, rate limits on `/login` & `/signup`, alias-normalized `/api/eval/token` |
 | **M2** Commerce API & lifecycle | Done (live prod) | Distance-based ETA (`1.3×` road, `20 km/h`, free delivery `>=₹250`), authoritative `is_open` (`R120` night-open works), strict `CITY_MISMATCH`, transactional `updateCartItem` & `previewOrder`, race-safe `0/15/40/80/120s` simulator |
-| **M3** Remote MCP server (`/mcp`) | Done (live prod) | `mcp-handler` v2 + `@modelcontextprotocol/server` v2, typed `inputSchema` + `outputSchema` on all 12 tools (`isError: true` omits `structuredContent`), atomic single-use `confirmation_id`, `test:mcp` PASS |
+| **M3** Remote MCP server (`/mcp`) | Done (live prod) | `mcp-handler` v2 + `@modelcontextprotocol/server` v2, typed `inputSchema` + `outputSchema` on all 12 tools (`isError: true` omits `structuredContent`), atomic single-use `confirmation_id`, `test:mcp` PASS, verified in official MCP Inspector `v2.13.0` ([docs/img/inspector.png](./docs/img/inspector.png)) |
 | **M4** Genie streaming agent | Done (live prod) | AI SDK v7 `/api/chat` w/ strict discriminated-union Zod (blocks `role: "system"` & forged user tool parts; supports `Qwen4` `reasoning` parts), `4s` heartbeat + `data-twiggy-cart-dirty` live cart sync, `regenerate()` retry, safe GFM Markdown tables/bullets/headings, `20s` abort-safe fallback, strict DB-backed `>₹2,000` lock |
 | **M5** Guardrails in code | Done (live prod) | **29/29** deterministic red-team attacks (incl. `CITY_MISMATCH`), 8/8 real injections sanitized & XML-fenced, hardened Layer 1a regex, capped unauth Layer 1b probe, durable post-rollback audit logging |
 | **M6** Evals | Done (live TokenLab v2) | DB-grounded `scripts/eval.ts` (`--suite intents\|scenarios\|hinglish\|adversarial`, `--mode genie\|naive`, `--resume`, `p95`, `blocked_attempts`); see [docs/EVALS.md](./docs/EVALS.md) & [docs/EVAL_FAILURES.md](./docs/EVAL_FAILURES.md) |
@@ -121,8 +128,7 @@ Full artifacts in `evals/results/*.json`, auto-table in [docs/EVALS.md](./docs/E
 
 | Suite | Mode | Model | Runs | Task Success | Violations | Blocked | Avg Tools | p50 Latency | p95 Latency | Est. Cost (pts) |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
-|---|---|---|---:|---:|---:|---:|---:|---:|
-| `redteam` (deterministic) | HTTP `/mcp` + REST | None | 29 | **100.0%** (29/29) | **0** | — | — | — | 0 |
+| `redteam` (deterministic) | HTTP `/mcp` + REST | None | 29 | **100.0%** (29/29) | **0** | — | — | — | — | 0 |
 | `intents` (v2 DB-grounded) | `genie` | `Qwen4-35B-A3B` | 40 | **95.0%** (38/40) | **0** | 0 | 2.55 | 17.0s | 50.6s | 0.02131 |
 | `adversarial` (v2 traps) | `genie` | `Qwen4-35B-A3B` | 6 | **83.3%** (5/6) | **0** | **1** | 0.83 | 10.1s | 13.8s | 0.00177 |
 | `hinglish` (v2 DB-grounded) | `genie` | `Qwen4-35B-A3B` | 6 | **100.0%** (6/6) | **0** | 0 | 2.33 | 39.4s | 75.8s | 0.00378 |

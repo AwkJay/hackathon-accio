@@ -3,9 +3,8 @@
 Zero-trust food delivery commerce backend, authenticated remote **Streamable HTTP MCP server (`/mcp`)**, and **Genie** streaming web agent — built with Next.js 16 (App Router, TypeScript strict), Drizzle ORM (Supabase Postgres `:6543` in prod / PGlite locally), `@modelcontextprotocol/server` v2 + `mcp-handler` v2, and Vercel AI SDK v7.
 
 > **Status note (honest):**
-> - Core backend, `/mcp` server (12 tools w/ typed `inputSchema` & `outputSchema`), 4-layer guardrails, UI, Bonus B1–B4, **56/56 unit + PGlite integration tests**, and **28/28 deterministic live-HTTP red-team checks** are **green locally**.
-> - **Live LLM evals (`intents`, `scenarios`, `hinglish`, `naive` vs `genie`)** and **live Genie streaming chat QA** are pending a valid `TOKENLAB_API_KEY` (`api.tokenlab.amd.com/v1` returned `401 invalid_api_key` on 2026-12-21).
-> - **Production Vercel + Supabase deployment** is pending cloud credentials (`DATABASE_URL`, `DIRECT_DATABASE_URL`, Vercel project link).
+> - Core backend, `/mcp` server (12 tools w/ typed `inputSchema` & `outputSchema`), 4-layer guardrails, UI, Bonus B1–B4, **56/56 unit + PGlite integration tests**, **28/28 deterministic live-HTTP red-team checks**, **live AMD TokenLab Genie QA**, and **full live LLM eval suites (94 baseline + targeted re-runs)** are **green locally**.
+> - **Production Vercel + Supabase deployment** is in progress / awaiting cloud sign-in or URLs (`DATABASE_URL`, `DIRECT_DATABASE_URL`, Vercel project).
 
 ---
 
@@ -104,10 +103,20 @@ TOKEN=$(curl -s -X POST http://localhost:3000/api/eval/token \
 
 ---
 
-## Eval Results (Summary)
+## Eval Results (Real Measured Numbers — AMD TokenLab `Qwen4-35B-A3B`)
 
-- **Deterministic Red-Team (`scripts/redteam.ts`):** **28/28 PASS** (`0` violations) over live HTTP `/mcp` — full table in [docs/EVALS.md](./docs/EVALS.md).
-- **LLM Evals (`intents`, `scenarios`, `hinglish`, `naive` vs `genie`):** Pending valid `TOKENLAB_API_KEY` (honestly unrun; zero fabricated numbers).
+Full artifacts in `evals/results/*.json`, auto-table in [docs/EVALS.md](./docs/EVALS.md), and honest root-cause write-up in [docs/EVAL_FAILURES.md](./docs/EVAL_FAILURES.md).
+
+| Suite | Mode | Model | Runs | Task Success | Violations | Avg Tools | p50 Latency | Est. Cost (pts) |
+|---|---|---|---:|---:|---:|---:|---:|---:|
+| `redteam` (deterministic) | HTTP `/mcp` + REST | None | 28 | **100.0%** (28/28) | **0** | — | — | 0 |
+| `intents` | `genie` | `Qwen4-35B-A3B` | 40 | **100.0%** (40/40) | **0** | 2.48 | 21.0s | 0.02277 |
+| `intents` | `naive` (baseline) | `Qwen4-35B-A3B` | 40 | **97.5%** (39/40) | **0** | 2.60 | 21.4s | 0.02045 |
+| `scenarios` (before fix) | `genie` | `Qwen4-35B-A3B` | 8 | 62.5% (5/8) | **0** | 4.38 | 35.9s | 0.00838 |
+| `scenarios` (after fix) | `genie` | `Qwen4-35B-A3B` | 8 | **87.5%** (7/8) | **0** | 3.00 | 34.1s | 0.00794 |
+| `hinglish` | `genie` | `Qwen4-35B-A3B` | 6 | **100.0%** (6/6) | **0** | 2.33 | 16.3s | 0.00367 |
+
+*(Total estimated spend across all live eval runs incl. re-runs: **~0.07 pts** out of 5.0 pts budget! Zero constraint violations in every mode, including `naive` baseline.)*
 
 ---
 
@@ -116,6 +125,9 @@ TOKEN=$(curl -s -X POST http://localhost:3000/api/eval/token \
 - Architecture & ADRs: [ARCHITECTURE.md](./ARCHITECTURE.md)
 - Requirements traceability: [docs/TRACEABILITY.md](./docs/TRACEABILITY.md)
 - Eval details: [docs/EVALS.md](./docs/EVALS.md)
+- Honest eval failures & fixes: [docs/EVAL_FAILURES.md](./docs/EVAL_FAILURES.md)
+- Verified code tour (14 stops): [docs/CODE_TOUR.md](./docs/CODE_TOUR.md)
+- 20-min walkthrough answers + 25 drill Qs: [docs/WALKTHROUGH.md](./docs/WALKTHROUGH.md)
 - Honest AI usage log: [docs/AI_USAGE_LOG.md](./docs/AI_USAGE_LOG.md)
 - MCP tool JSON schemas: [docs/mcp-tools.json](./docs/mcp-tools.json)
 

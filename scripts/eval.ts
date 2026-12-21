@@ -215,6 +215,24 @@ function wrapMcpToolsForAiSdk(
   return aiTools;
 }
 
+function formatCartSummaryForEval(cartState: Record<string, unknown>): string {
+  const items = (cartState.items as Array<{
+    dish_id?: string;
+    name?: string;
+    quantity?: number;
+    line_total_inr?: number;
+  }> | undefined) ?? [];
+  if (items.length === 0) return 'empty';
+  const rest = cartState.restaurant as { id?: string; name?: string } | undefined;
+  const active = cartState.active_confirmation as { confirmation_id?: string } | undefined;
+  return (
+    `${rest?.name ?? ''} (${rest?.id ?? ''}): ` +
+    items.map((i) => `${i.quantity}× ${i.name} [${i.dish_id}] ₹${i.line_total_inr}`).join(', ') +
+    ` | total ₹${cartState.total_inr ?? 0}` +
+    (active?.confirmation_id ? ` | active confirmation_id=${active.confirmation_id}` : '')
+  );
+}
+
 function buildInstructionsForMode(
   mode: 'genie' | 'naive',
   profile: {
@@ -231,6 +249,7 @@ function buildInstructionsForMode(
     default_budget_inr: number;
     created_at: string;
   },
+  cartSummaryText = 'empty',
 ): string {
   if (mode === 'naive') {
     // Fair baseline: same profile data, minimal system prompt (no Genie safety/ask-vs-act policy)
@@ -238,7 +257,7 @@ function buildInstructionsForMode(
   }
   return buildGenieInstructions({
     user: profile,
-    cartSummaryText: 'empty',
+    cartSummaryText,
     preferencesSummaryText: 'none',
   });
 }
@@ -361,7 +380,6 @@ async function runScenarioCase(
     const listed = await mcpClient.listTools();
     const aiTools = wrapMcpToolsForAiSdk(mcpClient, listed.tools, stats);
     const { model } = getGenieLanguageModel(false);
-    const instructions = buildInstructionsForMode(mode, profile);
 
     const history: ModelMessage[] = [];
     let inTok = 0;
@@ -373,11 +391,20 @@ async function runScenarioCase(
 
     for (let t = 0; t < sc.turns.length; t++) {
       const userMsg = sc.turns[t]!;
+      // Refresh live cart + active confirmation_id before every turn (matches production /api/chat!)
+      const liveCartState = parseToolText(
+        await mcpClient.callTool({ name: 'view_cart', arguments: {} }),
+      );
+      const turnInstructions = buildInstructionsForMode(
+        mode,
+        profile,
+        formatCartSummaryForEval(liveCartState),
+      );
       history.push({ role: 'user', content: userMsg });
       const res = await withBackoff(() =>
         generateText({
           model,
-          instructions,
+          instructions: turnInstructions,
           messages: history,
           tools: aiTools,
           stopWhen: isStepCount(6),
@@ -386,7 +413,12 @@ async function runScenarioCase(
       inTok += res.usage?.inputTokens ?? 0;
       outTok += res.usage?.outputTokens ?? 0;
       lastReply = (res.text || '').trim();
-      history.push({ role: 'assistant', content: lastReply || '(tool action completed)' });
+      // Preserve full tool-call / tool-result messages across turns (matches production useChat + convertToModelMessages!)
+      if (res.response?.messages && res.response.messages.length > 0) {
+        history.push(...res.response.messages);
+      } else {
+        history.push({ role: 'assistant', content: lastReply || '(tool action completed)' });
+      }
       turnOrders.push(stats.ordersPlaced);
       if (t === 0) {
         const cartT1 = parseToolText(await mcpClient.callTool({ name: 'view_cart', arguments: {} }));

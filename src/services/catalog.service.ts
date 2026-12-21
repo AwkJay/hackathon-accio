@@ -260,9 +260,9 @@ export async function searchRestaurants(
   const sliced = scored.slice(offset, offset + limit);
 
   let relaxedNote: string | undefined;
-  if (scored.length === 0 && (params.max_eta_minutes || params.max_price)) {
+  if (scored.length === 0) {
     relaxedNote =
-      'Zero dishes satisfy all strict constraints (diet/allergens/price/ETA). Never silently relax user limits — explain honestly and offer nearest alternatives.';
+      'Zero dishes satisfy all strict constraints (diet/allergens/price/ETA); restaurants with 0 safe matches were filtered out because safe_only=true. Do NOT claim the cuisine does not exist without checking safe_only=false, and NEVER silently relax user limits.';
   }
 
   return {

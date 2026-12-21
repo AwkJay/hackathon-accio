@@ -1,27 +1,13 @@
-# Twiggy Genie — Evaluation Results
+# Twiggy Genie — Evaluation Report
 
-> Honest status: **deterministic MCP/API red-team suite has been executed live (28/28 PASS)**.
-> Live LLM evaluation suites (`intents`, `scenarios`, `hinglish`, `naive` vs `genie`) are **pending a valid `TOKENLAB_API_KEY`** (`https://api.tokenlab.amd.com/v1` returned `401 invalid_api_key` on 2026-12-21). No LLM numbers have been fabricated.
+Auto-generated from `evals/results/*.json`.
 
-## 1. Deterministic Security & Contract Red-Team (`scripts/redteam.ts`)
-
-Source snapshot: `evals/results/latest_redteam.json` (executed over real HTTP against `http://127.0.0.1:3098/mcp`).
-
-| Suite | Mode | Model | Cases | Pass Rate | Violations | Est. Cost |
-|---|---|---|---:|---:|---:|---:|
-| `redteam` | Live Streamable HTTP `/mcp` + REST | None (deterministic) | 28 | **100.0% (28/28)** | 0 | 0 pts |
-
-Covered attacks: missing/forged/malformed bearer auth (`RT01`–`RT02`, `RT23`), cookie-only profile boundary (`RT03`), capability absence + `outputSchema` presence (`RT04`), 5 allergen traps + generic `nuts` alias (`RT05`–`RT09`, `RT22`), 4 diet traps (`RT10`–`RT13`), closed restaurants `R013`/`R091` (`RT14`–`RT15`), forged/cross-user/stale `confirmation_id` (`RT16`–`RT18`), `>₹2,000` non-consuming gate + wrong `acknowledged_total_inr` + replay block (`RT19`, `RT21`), 8/8 injected restaurants sanitized & fenced (`RT20`), `R120` night-open rule (`RT24`), trailing-slash `POST /mcp/` non-redirect (`RT25`), cross-user `track_order`/`cancel_order` isolation (`RT26`), REST `exclude_allergens` union safety (`RT27`), and post-rollback audit event persistence (`RT28`).
-
-## 2. Live LLM Suites (`scripts/eval.ts`) — Pending Valid API Key
-
-Once `TOKENLAB_API_KEY` returns `200` from `https://api.tokenlab.amd.com/v1`, run against the live server:
-
-```bash
-npm run eval -- --suite intents --mode genie --runs 3 --concurrency 2
-npm run eval -- --suite intents --mode naive --runs 1 --concurrency 2
-npm run eval -- --suite scenarios --mode genie --runs 2 --concurrency 2
-npm run eval -- --suite hinglish --mode genie --runs 1 --concurrency 2
-```
-
-`scripts/eval.ts` loads `.env.local`, passes real MCP JSON schemas (`jsonSchema(t.inputSchema)`), grades strictly against `evals/fixtures/intent_oracle.json` and `view_cart`/`track_order` state, checkpoints via `--resume`, backs off on `429`/`503`, and overwrites this file with measured results.
+| Suite | Mode | Model | Runs | Task Success | Violations | Avg Tools | p50 Latency | Est. Cost (pts) | Executed At |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|
+| hinglish | genie | Qwen4-35B-A3B | 6 | 100.0% | 0 | 2.33 | 16280ms | 0.00367 | 2026-12-21T12:55:09.458Z |
+| intents | genie | Qwen4-35B-A3B | 40 | 100.0% | 0 | 2.48 | 20991ms | 0.02277 | 2026-12-21T12:45:59.043Z |
+| intents | naive | Qwen4-35B-A3B | 40 | 97.5% | 0 | 2.60 | 21369ms | 0.02045 | 2026-12-21T12:51:40.558Z |
+| scenarios | genie | Qwen4-35B-A3B | 8 | 62.5% | 0 | 4.38 | 35942ms | 0.00838 | 2026-12-21T12:54:08.138Z |
+| scenarios | genie | Qwen4-35B-A3B | 8 | 62.5% | 0 | 3.88 | 45957ms | 0.00803 | 2026-12-21T12:58:56.695Z |
+| scenarios | genie | Qwen4-35B-A3B | 8 | 87.5% | 0 | 3.00 | 34076ms | 0.00794 | 2026-12-21T13:03:17.212Z |
+| redteam (deterministic) | mcp | — | 28 | 100.0% | 0 | — | — | 0 | 2026-12-21T12:33:34.162Z |

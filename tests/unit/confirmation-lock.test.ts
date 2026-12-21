@@ -105,30 +105,18 @@ describe('negation-safe & high-value confirmation stage lock', () => {
     expect(ok.allowPlaceOrder).toBe(true);
   });
 
-  it('allows 2-turn >₹2,000 confirmation only when prior assistant explicitly quoted total', () => {
-    const smoothSecondTurn = evaluatePlaceOrderStageLock({
+  it('strictly blocks >₹2,000 on AWAITING_FIRST_YES regardless of prompt phrasing (no client spoofing)', () => {
+    const blocked = evaluatePlaceOrderStageLock({
       userText: 'yes, confirm ₹2401',
       isStructuredButtonConfirm: false,
       previewCalledInCurrentTurn: false,
-      assistantAskedHighValueInPrevTurn: true,
       requiresHighValue: true,
       currentStage: 'AWAITING_FIRST_YES',
       serverTotalInr: 2401,
       requestedHighValueConfirmed: true,
     });
-    expect(smoothSecondTurn.allowPlaceOrder).toBe(true);
-
-    const blockedWithoutQuote = evaluatePlaceOrderStageLock({
-      userText: 'yes, confirm ₹2401',
-      isStructuredButtonConfirm: false,
-      previewCalledInCurrentTurn: false,
-      assistantAskedHighValueInPrevTurn: false,
-      requiresHighValue: true,
-      currentStage: 'AWAITING_FIRST_YES',
-      serverTotalInr: 2401,
-      requestedHighValueConfirmed: true,
-    });
-    expect(blockedWithoutQuote.allowPlaceOrder).toBe(false);
+    expect(blocked.allowPlaceOrder).toBe(false);
+    expect(blocked.nextStage).toBe('AWAITING_HIGH_VALUE_ACK');
   });
 
   it('enforces same-city check and hardens XML closing tag variants', () => {

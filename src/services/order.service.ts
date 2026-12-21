@@ -226,14 +226,42 @@ export async function previewOrder(
   source: AuditSource,
   now = new Date(),
 ) {
-  const checked = await loadValidatedCartForCheckout(db, user, source, 'preview_order');
-  const requiresHighValue = checked.totalInr > HIGH_VALUE_THRESHOLD_INR;
   const confirmationId = generateId('cfm', 10);
   const expiresAt = new Date(now.getTime() + CONFIRMATION_TTL_SECONDS * 1000);
 
-  // Atomically supersede any prior ISSUED confirmation and insert the new one
-  await db.transaction(async (tx) => {
+  type PreviewOutcome =
+    | {
+        ok: true;
+        checked: Awaited<ReturnType<typeof loadValidatedCartForCheckout>>;
+        requiresHighValue: boolean;
+      }
+    | {
+        ok: false;
+        error: DomainError;
+        audits: AuditPayload[];
+      };
+
+  const outcome: PreviewOutcome = await db.transaction(async (tx) => {
     const txDb = tx as unknown as AppDatabase;
+    const deferredAudits: AuditPayload[] = [];
+    let checked;
+    try {
+      checked = await loadValidatedCartForCheckout(
+        txDb,
+        user,
+        source,
+        'preview_order',
+        deferredAudits,
+      );
+    } catch (err) {
+      if (err instanceof DomainError) {
+        return { ok: false, error: err, audits: deferredAudits };
+      }
+      throw err;
+    }
+
+    const requiresHighValue = checked.totalInr > HIGH_VALUE_THRESHOLD_INR;
+
     await txDb
       .update(confirmations)
       .set({ state: 'SUPERSEDED' })
@@ -255,7 +283,18 @@ export async function previewOrder(
       expiresAt,
       createdAt: now,
     });
+
+    return { ok: true, checked, requiresHighValue };
   });
+
+  if (!outcome.ok) {
+    for (const audit of outcome.audits) {
+      await logPolicyEvent(db, audit);
+    }
+    throw outcome.error;
+  }
+
+  const { checked, requiresHighValue } = outcome;
 
   await logPolicyEvent(db, {
     userId: user.id,

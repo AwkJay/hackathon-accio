@@ -66,12 +66,12 @@ export default async function EvalsPage() {
       <AppNav user={currentUser} />
       <main className="mx-auto max-w-[1100px] space-y-8 px-4 py-8">
         <div className="border-b border-hairline pb-4">
-          <p className="font-mono text-[11px] uppercase tracking-wider text-terracotta">
-            Committed Evaluation Artifacts · Zero Fabricated Numbers
-          </p>
-          <h1 className="mt-1 font-display text-3xl font-semibold text-ink">
+          <h1 className="text-3xl font-semibold tracking-tight text-ink">
             Eval &amp; Red-Team Scorecard
           </h1>
+          <p className="mt-1 text-sm text-ink-secondary">
+            Committed evaluation artifacts generated directly from live HTTP and AMD TokenLab runs.
+          </p>
         </div>
 
         <section className="rounded-xl border border-hairline bg-surface p-5">

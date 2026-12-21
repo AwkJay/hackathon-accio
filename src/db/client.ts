@@ -48,7 +48,7 @@ export async function createDbContext(options?: {
   if (isRemotePostgresUrl(url)) {
     const { default: postgres } = await import('postgres');
     const { drizzle } = await import('drizzle-orm/postgres-js');
-    // Transaction pooler (:6543) requires prepare: false (ADR-009)
+    // Transaction pooler (:6543) requires prepare: false (ADR-007)
     const client = postgres(url, {
       prepare: false,
       max: 5,

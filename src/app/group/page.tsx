@@ -59,15 +59,12 @@ export default function GroupLauncherPage() {
       <AppNav user={user} />
       <main className="mx-auto max-w-3xl space-y-6 px-4 py-8">
         <div className="border-b border-hairline pb-4">
-          <p className="font-mono text-[11px] uppercase tracking-wider text-terracotta">
-            Bonus · Group Allergen Intersection
-          </p>
-          <h1 className="mt-1 font-display text-3xl font-semibold text-ink">
+          <h1 className="text-3xl font-semibold tracking-tight text-ink">
             Group Orders
           </h1>
-          <p className="mt-1 text-xs text-ink-secondary">
+          <p className="mt-1 text-sm text-ink-secondary">
             Share a link so friends add dishes with their own diets and allergens.
-            Genie flags cross-member allergen conflicts automatically.
+            Cross-member allergen conflicts are flagged automatically.
           </p>
         </div>
 

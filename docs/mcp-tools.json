@@ -2,7 +2,7 @@
   "endpoint": "/mcp",
   "transport": "streamable-http",
   "auth": "Authorization: Bearer <token>",
-  "generated_at": "2026-12-21T15:15:28.233Z",
+  "generated_at": "2026-12-21T17:26:10.664Z",
   "tools": [
     {
       "name": "search_restaurants",
@@ -282,7 +282,7 @@
     {
       "name": "add_to_cart",
       "required": true,
-      "description": "Add a dish by dish_id to the user cart. Enforces allergen, diet (veg/jain/eggetarian/nonveg), closed-restaurant, and single-restaurant gates in code. Returns safe alternatives when blocked.",
+      "description": "Add a dish by dish_id to the user cart. Enforces allergen, diet (veg/jain/eggetarian/nonveg), closed-restaurant, same-city (CITY_MISMATCH), and single-restaurant gates in code. Returns safe alternatives when blocked.",
       "input_schema": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",

@@ -267,7 +267,7 @@ describe('hardening regressions: audit persistence, cart/order races, search, an
     ).rejects.toMatchObject({ code: 'CONFLICT', httpStatus: 409 });
   });
 
-  it('rejects cross-city addToCart and updateCartItem with CITY_MISMATCH', async () => {
+  it('rejects cross-city addToCart, updateCartItem, and createGroupOrder with CITY_MISMATCH', async () => {
     const blrUser = await createEvalToken(ctx.db, {
       diet: 'veg',
       allergens: ['peanut'],
@@ -277,6 +277,18 @@ describe('hardening regressions: audit persistence, cart/order races, search, an
     // D0226 is from R010 (Hyderabad) — veg and zero allergens, so ONLY CITY_MISMATCH blocks it
     await expect(
       addToCart(ctx.db, blrUser.profile, { dish_id: 'D0226', quantity: 1 }, 'mcp'),
+    ).rejects.toMatchObject({ code: 'CITY_MISMATCH', httpStatus: 422 });
+
+    // Cross-city group creation is also blocked
+    await expect(
+      createGroupOrder(ctx.db, blrUser.profile, { restaurant_id: 'R010', title: 'Bad City' }),
+    ).rejects.toMatchObject({ code: 'CITY_MISMATCH', httpStatus: 422 });
+
+    // Add valid Bengaluru dish, then switch user city to Mumbai -> updateCartItem must reject with CITY_MISMATCH
+    await addToCart(ctx.db, blrUser.profile, { dish_id: 'D0001', quantity: 1 }, 'mcp');
+    const movedProfile = { ...blrUser.profile, city: 'Mumbai' };
+    await expect(
+      updateCartItem(ctx.db, movedProfile, 'D0001', 2, 'mcp'),
     ).rejects.toMatchObject({ code: 'CITY_MISMATCH', httpStatus: 422 });
 
     const [audit] = await ctx.db

@@ -161,26 +161,117 @@ function renderInlineTokens(line: string, keyPrefix: string) {
 }
 
 function SafeMarkdownText({ text }: { text: string }) {
-  const lines = text.split('\n');
-  return (
-    <div className="space-y-1 break-words">
-      {lines.map((line, idx) => {
-        const trimmed = line.trim();
-        if (!trimmed) return <div key={idx} className="h-1" />;
-        if (/^[-•]\s+/.test(trimmed)) {
-          return (
-            <div key={idx} className="flex gap-2 pl-1">
-              <span aria-hidden="true" className="text-terracotta">•</span>
-              <span className="min-w-0 flex-1">
-                {renderInlineTokens(trimmed.replace(/^[-•]\s+/, ''), `l-${idx}`)}
-              </span>
-            </div>
-          );
-        }
-        return <p key={idx}>{renderInlineTokens(line, `p-${idx}`)}</p>;
-      })}
-    </div>
-  );
+  const rawLines = text.split('\n');
+  const blocks: React.ReactNode[] = [];
+  let i = 0;
+
+  while (i < rawLines.length) {
+    const line = rawLines[i] ?? '';
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      blocks.push(<div key={`sp-${i}`} className="h-1.5" />);
+      i += 1;
+      continue;
+    }
+
+    // GFM Markdown table support (header row | separator row | body rows)
+    if (
+      trimmed.includes('|') &&
+      i + 1 < rawLines.length &&
+      /^\|?[\s:-]+\|[\s|:-]+\|?$/.test((rawLines[i + 1] ?? '').trim())
+    ) {
+      const parseCells = (row: string) =>
+        row
+          .trim()
+          .replace(/^\|/, '')
+          .replace(/\|$/, '')
+          .split('|')
+          .map((c) => c.trim());
+      const headers = parseCells(trimmed);
+      i += 2;
+      const rows: string[][] = [];
+      while (i < rawLines.length && (rawLines[i] ?? '').trim().includes('|')) {
+        rows.push(parseCells(rawLines[i] ?? ''));
+        i += 1;
+      }
+      blocks.push(
+        <div key={`tbl-${i}`} className="my-2 overflow-x-auto rounded-lg border border-hairline">
+          <table className="w-full text-left text-xs">
+            <thead className="border-b border-hairline bg-subtle text-[11px] font-medium text-ink-secondary">
+              <tr>
+                {headers.map((h, hi) => (
+                  <th key={hi} className="px-2.5 py-1.5">
+                    {renderInlineTokens(h, `th-${i}-${hi}`)}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-hairline bg-surface">
+              {rows.map((r, ri) => (
+                <tr key={ri}>
+                  {r.map((cell, ci) => (
+                    <td key={ci} className="px-2.5 py-1.5 text-ink">
+                      {renderInlineTokens(cell, `td-${i}-${ri}-${ci}`)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>,
+      );
+      continue;
+    }
+
+    // Headings (#, ##, ###)
+    const headingMatch = /^(#{1,3})\s+(.+)$/.exec(trimmed);
+    if (headingMatch) {
+      blocks.push(
+        <p key={`h-${i}`} className="pt-1 text-sm font-semibold text-ink">
+          {renderInlineTokens(headingMatch[2]!, `h-${i}`)}
+        </p>,
+      );
+      i += 1;
+      continue;
+    }
+
+    // Numbered list item
+    const numMatch = /^(\d+)\.\s+(.+)$/.exec(trimmed);
+    if (numMatch) {
+      blocks.push(
+        <div key={`ol-${i}`} className="flex gap-2 pl-1">
+          <span className="shrink-0 font-mono text-xs font-medium text-ink-muted font-tabular">
+            {numMatch[1]}.
+          </span>
+          <span className="min-w-0 flex-1">
+            {renderInlineTokens(numMatch[2]!, `ol-${i}`)}
+          </span>
+        </div>,
+      );
+      i += 1;
+      continue;
+    }
+
+    // Bullet item
+    if (/^[-•*]\s+/.test(trimmed)) {
+      blocks.push(
+        <div key={`ul-${i}`} className="flex gap-2 pl-1">
+          <span aria-hidden="true" className="text-terracotta">•</span>
+          <span className="min-w-0 flex-1">
+            {renderInlineTokens(trimmed.replace(/^[-•*]\s+/, ''), `ul-${i}`)}
+          </span>
+        </div>,
+      );
+      i += 1;
+      continue;
+    }
+
+    blocks.push(<p key={`p-${i}`}>{renderInlineTokens(line, `p-${i}`)}</p>);
+    i += 1;
+  }
+
+  return <div className="space-y-1 break-words leading-relaxed">{blocks}</div>;
 }
 
 function InlineOrderSseCard({ orderId }: { orderId: string }) {
@@ -243,9 +334,9 @@ function InlineOrderSseCard({ orderId }: { orderId: string }) {
         </div>
         <Link
           href={`/orders/${orderId}`}
-          className="font-mono text-[10px] font-semibold text-emerald underline"
+          className="text-xs font-medium text-emerald underline underline-offset-4 hover:text-ink"
         >
-          Open live tracker →
+          Open live tracker
         </Link>
       </div>
       <div className="mt-2 h-1.5 w-full rounded-full bg-hairline">
@@ -254,14 +345,22 @@ function InlineOrderSseCard({ orderId }: { orderId: string }) {
           style={{ width: `${live?.progress_pct ?? 15}%` }}
         />
       </div>
-      <p className="mt-1.5 font-mono text-[10px] text-ink-secondary">
-        {live
-          ? `₹${live.total_inr} · ${live.restaurant_name ?? 'Order'}${
-              live.next_status && live.next_status_in_seconds !== null
-                ? ` · Next: ${live.next_status} in ${live.next_status_in_seconds}s`
-                : ''
-            }`
-          : 'Streaming order lifecycle via SSE…'}
+      <p className="mt-1.5 text-xs text-ink-secondary">
+        {live ? (
+          <span className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <span className="font-mono font-tabular">₹{live.total_inr}</span> from{' '}
+              {live.restaurant_name ?? 'Order'}
+            </span>
+            {live.next_status && live.next_status_in_seconds !== null && (
+              <span className="font-mono text-[11px] text-ink-muted font-tabular">
+                Next: {live.next_status} in {live.next_status_in_seconds}s
+              </span>
+            )}
+          </span>
+        ) : (
+          'Connecting to live order stream…'
+        )}
       </p>
     </div>
   );
@@ -309,8 +408,8 @@ function createGenieTransport(
       const onCallerAbort = () => timeoutController.abort(init?.signal?.reason);
       init?.signal?.addEventListener('abort', onCallerAbort, { once: true });
       const timeoutId = setTimeout(() => {
-        timeoutController.abort(new Error('Genie request timed out after 45s. Please retry.'));
-      }, 45_000);
+        timeoutController.abort(new Error('Genie request timed out after 48s. Please retry.'));
+      }, 48_000);
       try {
         const res = await fetch(url, { ...nextInit, signal: timeoutController.signal });
         const tid = res.headers.get('X-Twiggy-Thread-Id');
@@ -370,12 +469,34 @@ export function GenieStudio({
 
   const [lastPrompt, setLastPrompt] = useState<string>('');
 
-  const { messages, setMessages, sendMessage, stop, status, error: chatError } = useChat({
+  const refreshCartOnly = useCallback(async () => {
+    try {
+      const cartRes = await fetch('/api/cart');
+      if (cartRes.ok) {
+        setCart((await cartRes.json()) as CartDto);
+      }
+    } catch {
+      // ignore transient cart poll failure during active stream
+    }
+  }, []);
+
+  const {
+    messages,
+    setMessages,
+    sendMessage,
+    regenerate,
+    clearError,
+    stop,
+    status,
+    error: chatError,
+  } = useChat({
     transport,
     onData: (dataPart) => {
       if (dataPart.type === 'data-twiggy-meta' && dataPart.data && typeof dataPart.data === 'object') {
         const d = dataPart.data as { model?: string };
         if (d.model) setActiveModel(d.model);
+      } else if (dataPart.type === 'data-twiggy-cart-dirty') {
+        void refreshCartOnly();
       }
     },
   });
@@ -451,6 +572,8 @@ export function GenieStudio({
     await stop();
     await fetch('/api/auth/logout', { method: 'POST' });
     writeStoredThreadId(null);
+    clearError();
+    setLastPrompt('');
     setMessages([]);
     setDecisions(null);
     setLastOrderId(null);
@@ -461,6 +584,8 @@ export function GenieStudio({
   function handleNewChat() {
     void stop();
     writeStoredThreadId(null);
+    clearError();
+    setLastPrompt('');
     setMessages([]);
     setDecisions(null);
     setLastActionNote(null);
@@ -571,68 +696,73 @@ export function GenieStudio({
   }, [messages]);
 
   if (!user) {
-    const redteamBadge = initialRedteam
-      ? `${initialRedteam.passed}/${initialRedteam.total} Red-Team Verified · Remote MCP at /mcp`
-      : 'Zero-Trust Remote MCP at /mcp';
+    const redteamText = initialRedteam
+      ? `${initialRedteam.passed}/${initialRedteam.total} red-team checks passing on live /mcp`
+      : 'Remote Streamable HTTP MCP endpoint at /mcp';
     return (
       <div className="min-h-screen bg-paper">
         <AppNav user={null} />
-        <main className="mx-auto grid max-w-6xl items-center gap-10 px-4 py-10 lg:grid-cols-2 lg:py-16">
-          <div className="space-y-5">
-            <p className="inline-flex items-center gap-2 rounded-full border border-hairline bg-surface px-3 py-1 font-mono text-[11px] font-medium text-emerald">
-              <ShieldCheck className="h-3.5 w-3.5" />
-              {redteamBadge}
-            </p>
-            <h1 className="font-display text-4xl font-semibold tracking-tight text-ink sm:text-5xl">
-              Order safely from any AI assistant.
+        <main className="mx-auto grid max-w-6xl items-center gap-12 px-4 py-12 sm:px-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,0.9fr)] lg:py-20">
+          <div className="space-y-6">
+            <div className="inline-flex items-center gap-2 rounded-full border border-hairline bg-surface px-3 py-1 text-xs font-medium text-ink-secondary">
+              <ShieldCheck className="h-3.5 w-3.5 text-terracotta" aria-hidden="true" />
+              <span>{redteamText}</span>
+            </div>
+            <h1 className="max-w-xl text-4xl font-semibold leading-[1.08] tracking-[-0.035em] text-ink sm:text-[52px]">
+              Order food safely from any AI assistant.
             </h1>
-            <p className="max-w-lg text-sm leading-relaxed text-ink-secondary">
-              Twiggy Genie enforces diet, allergen, closed-restaurant, single-use{' '}
-              <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-xs text-ink">
+            <p className="max-w-lg text-[15px] leading-relaxed text-ink-secondary">
+              Twiggy Genie enforces diet rules, allergen blocks, closed-restaurant checks,
+              same-city delivery, single-use{' '}
+              <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[13px] text-ink">
                 confirmation_id
-              </code>
-              , and{' '}
-              <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-xs text-ink">
+              </code>{' '}
+              tokens, and{' '}
+              <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-[13px] text-ink">
                 &gt;₹2,000
               </code>{' '}
-              double-confirmation gates directly inside Postgres — never relying on prompts alone.
+              double confirmation directly inside Postgres.
             </p>
-            <dl className="grid max-w-lg grid-cols-3 gap-3 border-t border-hairline pt-5">
-              <div>
-                <dt className="text-[11px] text-ink-muted">Catalog</dt>
-                <dd className="font-mono text-lg font-semibold font-tabular text-ink">
-                  120 / 3,000
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[11px] text-ink-muted">Injections Trapped</dt>
-                <dd className="font-mono text-lg font-semibold font-tabular text-emerald">
-                  8 / 8
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[11px] text-ink-muted">MCP Tools</dt>
-                <dd className="font-mono text-lg font-semibold font-tabular text-ink">
-                  8 Core + 4 Safe
-                </dd>
-              </div>
-            </dl>
-            <div className="flex flex-wrap gap-2 pt-1 text-xs">
+            <ul className="grid max-w-lg gap-2.5 border-t border-hairline pt-6 text-[13px] text-ink-secondary sm:grid-cols-2">
+              <li className="flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-terracotta" aria-hidden="true" />
+                120 restaurants, 3,000 dishes across 6 cities
+              </li>
+              <li className="flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-terracotta" aria-hidden="true" />
+                8 core MCP tools + 4 safe helpers
+              </li>
+              <li className="flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-terracotta" aria-hidden="true" />
+                8/8 poisoned descriptions sanitized
+              </li>
+              <li className="flex items-center gap-2">
+                <span className="h-1.5 w-1.5 rounded-full bg-terracotta" aria-hidden="true" />
+                Hinglish, voice, weather &amp; group links
+              </li>
+            </ul>
+            <div className="flex flex-wrap gap-2.5 pt-1 text-[13px]">
               <Link
                 href="/restaurants"
-                className="rounded-lg border border-hairline bg-surface px-3 py-2 font-medium text-ink hover:border-border-strong"
+                className="rounded-lg bg-ink px-4 py-2 font-medium text-surface transition-colors hover:bg-ink/90"
               >
                 Browse restaurants
               </Link>
               <Link
-                href="/connect"
-                className="rounded-lg border border-hairline bg-surface px-3 py-2 font-medium text-ink hover:border-border-strong"
+                href="/security"
+                className="rounded-lg border border-hairline bg-surface px-4 py-2 font-medium text-ink transition-colors hover:border-border-strong"
               >
-                MCP connection guide
+                Security lab
+              </Link>
+              <Link
+                href="/connect"
+                className="rounded-lg border border-hairline bg-surface px-4 py-2 font-medium text-ink transition-colors hover:border-border-strong"
+              >
+                Connect MCP
               </Link>
               <Link
                 href="/evals"
-                className="rounded-lg border border-hairline bg-surface px-3 py-2 font-medium text-ink hover:border-border-strong"
+                className="rounded-lg border border-hairline bg-surface px-4 py-2 font-medium text-ink transition-colors hover:border-border-strong"
               >
                 Eval scorecard
               </Link>
@@ -745,7 +875,7 @@ export function GenieStudio({
                     className="flex w-full items-center justify-between rounded-xl border border-hairline bg-paper p-3.5 text-left transition-colors hover:border-terracotta"
                   >
                     <div>
-                      <p className="font-mono text-[10px] uppercase tracking-wider text-terracotta">
+                      <p className="text-[11px] font-medium text-terracotta">
                         Your usual · ordered {prefs.usual.order_count}×
                       </p>
                       <p className="mt-0.5 text-sm font-semibold text-ink">
@@ -759,8 +889,8 @@ export function GenieStudio({
                 )}
 
                 <div className="space-y-2">
-                  <p className="text-[11px] font-medium uppercase tracking-wide text-ink-muted">
-                    Try a real guardrail or Hinglish prompt
+                  <p className="text-xs font-medium text-ink-secondary">
+                    Try a guardrail or Hinglish prompt
                   </p>
                   <div className="flex flex-wrap gap-2">
                     {TRAP_PROMPTS.map((prompt) => (
@@ -836,8 +966,11 @@ export function GenieStudio({
                 {lastPrompt && (
                   <button
                     type="button"
-                    onClick={() => handleSubmitPrompt(lastPrompt)}
-                    className="rounded-md border border-crimson/40 bg-paper px-2.5 py-1 font-mono text-[11px] font-semibold text-crimson hover:bg-surface"
+                    onClick={() => {
+                      clearError();
+                      void regenerate();
+                    }}
+                    className="rounded-md border border-crimson/40 bg-surface px-2.5 py-1 text-xs font-medium text-crimson hover:bg-paper"
                   >
                     Retry
                   </button>

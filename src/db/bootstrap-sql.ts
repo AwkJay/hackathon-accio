@@ -4,7 +4,7 @@
 // REQ:M5
 /**
  * Idempotent DDL + deny-all RLS applied identically to both PGlite (local/tests)
- * and Supabase Postgres (production). Keeps zero dialect drift (ADR-007, ADR-009).
+ * and Supabase Postgres (production). Keeps zero dialect drift (ADR-007).
  */
 export const BOOTSTRAP_SQL_STATEMENTS: readonly string[] = [
   `CREATE TABLE IF NOT EXISTS users (

@@ -41,16 +41,74 @@ export const maxDuration = 60;
 // REQ:M4
 // REQ:G1
 // REQ:G2
-const MessagePartSchema = z
-  .object({
-    type: z.string().max(120),
-    text: z.string().max(12_000).optional(),
-  })
-  .passthrough();
+const ALLOWED_TOOL_TYPES = [
+  'tool-search_restaurants',
+  'tool-get_menu',
+  'tool-add_to_cart',
+  'tool-update_cart_item',
+  'tool-remove_from_cart',
+  'tool-view_cart',
+  'tool-preview_order',
+  'tool-place_order',
+  'tool-track_order',
+  'tool-cancel_order',
+  'tool-get_order_history',
+  'tool-get_suggestions',
+] as const;
 
+const TextPartSchema = z.object({
+  type: z.literal('text'),
+  text: z.string().max(12_000),
+  state: z.enum(['streaming', 'done']).optional(),
+  providerMetadata: z.record(z.string(), z.unknown()).optional(),
+});
+
+const ReasoningPartSchema = z.object({
+  type: z.literal('reasoning'),
+  id: z.string().max(160).optional(),
+  text: z.string().max(24_000),
+  state: z.enum(['streaming', 'done']).optional(),
+  providerMetadata: z.record(z.string(), z.unknown()).optional(),
+});
+
+const StepStartPartSchema = z.object({
+  type: z.literal('step-start'),
+});
+
+const ToolPartSchema = z.object({
+  type: z.enum(ALLOWED_TOOL_TYPES),
+  toolCallId: z.string().max(160).optional(),
+  title: z.string().max(200).optional(),
+  state: z
+    .enum([
+      'input-streaming',
+      'input-available',
+      'output-available',
+      'output-error',
+      'approval-requested',
+      'approval-responded',
+      'output-denied',
+    ])
+    .optional(),
+  input: z.unknown().optional(),
+  output: z.unknown().optional(),
+  errorText: z.string().max(2_000).optional(),
+  preliminary: z.boolean().optional(),
+  providerExecuted: z.boolean().optional(),
+  callProviderMetadata: z.record(z.string(), z.unknown()).optional(),
+});
+
+const MessagePartSchema = z.discriminatedUnion('type', [
+  TextPartSchema,
+  ReasoningPartSchema,
+  StepStartPartSchema,
+  ToolPartSchema,
+]);
+
+// Strictly forbid client-supplied `role: 'system'` and arbitrary passthrough payloads!
 const ChatMessageSchema = z.object({
   id: z.string().max(120).optional(),
-  role: z.enum(['user', 'assistant', 'system']),
+  role: z.enum(['user', 'assistant']),
   parts: z.array(MessagePartSchema).max(64).optional(),
   content: z.string().max(12_000).optional(),
 });
@@ -77,18 +135,29 @@ function extractLatestUserText(messages: UIMessage[]): string {
   return '';
 }
 
-function extractPreviousAssistantText(messages: UIMessage[]): string {
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i];
-    if (msg?.role !== 'assistant') continue;
-    const textPart = msg.parts
-      ?.filter((p): p is { type: 'text'; text: string } => p.type === 'text')
-      .map((p) => p.text)
-      .join(' ')
-      .trim();
-    if (textPart) return textPart;
+function readWithAbort<T>(
+  promise: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason ?? new Error('Stream aborted'));
   }
-  return '';
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(signal.reason ?? new Error('Stream aborted'));
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
 }
 
 export async function POST(req: Request) {
@@ -108,9 +177,13 @@ export async function POST(req: Request) {
     const messages = (parsedBody.messages ?? []).map((m) => ({
       id: m.id ?? generateId('u', 4),
       role: m.role,
+      // Security: never allow client-supplied assistant messages to impersonate tool outputs;
+      // drop non-text tool parts if someone attempts to forge tool results in user turns.
       parts:
         m.parts && m.parts.length > 0
-          ? m.parts
+          ? m.role === 'user'
+            ? m.parts.filter((p) => p.type === 'text')
+            : m.parts
           : m.content
             ? [{ type: 'text', text: m.content }]
             : [],
@@ -140,7 +213,6 @@ export async function POST(req: Request) {
     }
 
     const latestUserText = extractLatestUserText(messages);
-    const previousAssistantText = extractPreviousAssistantText(messages);
 
     // Structured UI button confirmation never depends on LLM prose parsing!
     if (parsedBody.action === 'confirm_order' && parsedBody.confirmation_id) {
@@ -312,23 +384,6 @@ export async function POST(req: Request) {
       ok: boolean;
     }> = [];
 
-    const tools = buildGenieToolSet({
-      user: auth.user,
-      threadId,
-      latestUserText,
-      previousAssistantText,
-      isStructuredButtonConfirm: false,
-      onToolTrace: (entry) => {
-        collectedToolTraces.push({
-          type: `tool-${entry.toolName}`,
-          toolName: entry.toolName,
-          latencyMs: entry.latencyMs,
-          shield: entry.shield,
-          ok: entry.ok,
-        });
-      },
-    });
-
     const modelMessages = await convertToModelMessages(messages);
 
     // Persist user turn best-effort
@@ -341,60 +396,87 @@ export async function POST(req: Request) {
       });
     }
 
-    const runWithModel = (useFallback: boolean, attemptSignal: AbortSignal) => {
-      const { model, modelId } = getGenieLanguageModel(useFallback);
-      return {
-        modelId,
-        result: streamText({
-          model,
-          instructions,
-          messages: modelMessages,
-          tools,
-          abortSignal: attemptSignal,
-          stopWhen: isStepCount(8),
-          onFinish: async ({ text }) => {
-            const partsToSave: Array<Record<string, unknown>> = [];
-            for (const tr of collectedToolTraces) {
-              partsToSave.push(tr);
-            }
-            if (text) {
-              partsToSave.push({ type: 'text', text });
-            }
-            if (partsToSave.length > 0) {
-              await db
-                .insert(chatMessages)
-                .values({
-                  id: generateId('msg', 8),
-                  threadId,
-                  role: 'assistant',
-                  partsJson: partsToSave,
-                })
-                .catch(() => {});
-            }
-          },
-        }),
-      };
-    };
-
-    // Real async fallback with heartbeat pings to prevent HTTP/2 idle stream drops
-    // (ERR_HTTP2_PING_FAILED) and bounded per-attempt timeouts.
+    // Bounded timeouts: 20s per attempt × 2 attempts = 40s max < 48s client abort
     const uiStream = createUIMessageStream({
       execute: async ({ writer }) => {
-        const attempts: Array<boolean> = [false, true];
-        const heartbeat = setInterval(() => {
-          if (req.signal.aborted) return;
+        let streamClosed = false;
+        const safeWrite = (chunk: Parameters<typeof writer.write>[0]) => {
+          if (streamClosed || req.signal.aborted) return;
           try {
-            writer.write({
-              type: 'data-twiggy-ping',
-              data: { ts: Date.now() },
+            writer.write(chunk);
+          } catch {
+            streamClosed = true;
+          }
+        };
+
+        const tools = buildGenieToolSet({
+          user: auth.user,
+          threadId,
+          latestUserText,
+          isStructuredButtonConfirm: false,
+          onToolTrace: (entry) => {
+            collectedToolTraces.push({
+              type: `tool-${entry.toolName}`,
+              toolName: entry.toolName,
+              latencyMs: entry.latencyMs,
+              shield: entry.shield,
+              ok: entry.ok,
+            });
+          },
+          onCartChanged: (toolName) => {
+            safeWrite({
+              type: 'data-twiggy-cart-dirty',
+              data: { toolName, ts: Date.now() },
               transient: true,
             });
-          } catch {
-            // Stream closed
-          }
-        }, 7_000);
+          },
+        });
+
+        const heartbeat = setInterval(() => {
+          safeWrite({
+            type: 'data-twiggy-ping',
+            data: { ts: Date.now() },
+            transient: true,
+          });
+        }, 4_000);
+
+        const runWithModel = (useFallback: boolean, attemptSignal: AbortSignal) => {
+          const { model, modelId } = getGenieLanguageModel(useFallback);
+          return {
+            modelId,
+            result: streamText({
+              model,
+              instructions,
+              messages: modelMessages,
+              tools,
+              abortSignal: attemptSignal,
+              stopWhen: isStepCount(6),
+              onFinish: async ({ text }) => {
+                const partsToSave: Array<Record<string, unknown>> = [];
+                for (const tr of collectedToolTraces) {
+                  partsToSave.push(tr);
+                }
+                if (text) {
+                  partsToSave.push({ type: 'text', text });
+                }
+                if (partsToSave.length > 0) {
+                  await db
+                    .insert(chatMessages)
+                    .values({
+                      id: generateId('msg', 8),
+                      threadId,
+                      role: 'assistant',
+                      partsJson: partsToSave,
+                    })
+                    .catch(() => {});
+                }
+              },
+            }),
+          };
+        };
 
         try {
+          const attempts: Array<boolean> = [false, true];
           for (const useFallback of attempts) {
             let emittedOutput = false;
             let retryWithFallback = false;
@@ -405,12 +487,12 @@ export async function POST(req: Request) {
             const onReqAbort = () => attemptController.abort(req.signal.reason);
             req.signal.addEventListener('abort', onReqAbort, { once: true });
             const timeoutHandle = setTimeout(() => {
-              attemptController.abort(new Error(`LLM stream timeout after 26s`));
-            }, 26_000);
+              attemptController.abort(new Error('LLM stream timeout after 20s'));
+            }, 20_000);
 
             try {
               const active = runWithModel(useFallback, attemptController.signal);
-              writer.write({
+              safeWrite({
                 type: 'data-twiggy-meta',
                 data: { model: active.modelId, fallback: useFallback },
                 transient: true,
@@ -425,7 +507,10 @@ export async function POST(req: Request) {
               const reader = stream.getReader();
               try {
                 for (;;) {
-                  const { done, value: chunk } = await reader.read();
+                  const { done, value: chunk } = await readWithAbort(
+                    reader.read(),
+                    attemptController.signal,
+                  );
                   if (done) break;
                   if (chunk.type === 'error') {
                     const reason = rawStreamError ?? chunk.errorText;
@@ -434,9 +519,9 @@ export async function POST(req: Request) {
                       await reader.cancel().catch(() => {});
                       break;
                     }
-                    for (const b of bufferedStartChunks) writer.write(b);
+                    for (const b of bufferedStartChunks) safeWrite(b);
                     bufferedStartChunks.length = 0;
-                    writer.write(chunk);
+                    safeWrite(chunk);
                     return;
                   }
                   if (!emittedOutput && (chunk.type === 'start' || chunk.type === 'start-step')) {
@@ -451,23 +536,23 @@ export async function POST(req: Request) {
                     emittedOutput = true;
                   }
                   if (bufferedStartChunks.length > 0) {
-                    for (const b of bufferedStartChunks) writer.write(b);
+                    for (const b of bufferedStartChunks) safeWrite(b);
                     bufferedStartChunks.length = 0;
                   }
-                  writer.write(chunk);
+                  safeWrite(chunk);
                 }
               } finally {
                 reader.releaseLock();
               }
               if (!retryWithFallback) {
-                for (const b of bufferedStartChunks) writer.write(b);
+                for (const b of bufferedStartChunks) safeWrite(b);
                 return;
               }
             } catch (err) {
               if (!useFallback && !emittedOutput && isRetryableModelError(err)) {
                 continue;
               }
-              writer.write({
+              safeWrite({
                 type: 'error',
                 errorText:
                   err instanceof Error
@@ -481,6 +566,7 @@ export async function POST(req: Request) {
             }
           }
         } finally {
+          streamClosed = true;
           clearInterval(heartbeat);
         }
       },

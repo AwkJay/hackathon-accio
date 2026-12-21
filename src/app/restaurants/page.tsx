@@ -1,4 +1,5 @@
-import { RestaurantsBrowser } from '@/components/restaurants-browser';
+import { RestaurantsBrowser, type RestaurantCard } from '@/components/restaurants-browser';
+import type { NavUser } from '@/components/app-nav';
 import { getDb } from '@/db/client';
 import { getSessionCookieToken } from '@/lib/auth-guard';
 import { getUserBySessionToken } from '@/services/auth.service';
@@ -7,35 +8,45 @@ import { defaultCatalogContext, searchRestaurants } from '@/services/catalog.ser
 export const dynamic = 'force-dynamic';
 
 export default async function RestaurantsPage() {
-  const db = await getDb();
-  const cookieToken = await getSessionCookieToken();
-  const user = cookieToken ? await getUserBySessionToken(db, cookieToken) : null;
-  const initialCity = user?.city ?? 'Bengaluru';
+  let user: NavUser | null = null;
+  let initialCity = 'Bengaluru';
+  let initialRestaurants: RestaurantCard[] = [];
 
-  const catalog = await searchRestaurants(
-    db,
-    {
-      city: initialCity,
-      include_closed: true,
-      safe_only: Boolean(user),
-      limit: 25,
-      sort: 'rating',
-    },
-    user
-      ? {
-          city: user.city,
-          lat: user.lat,
-          lng: user.lng,
-          diet: user.diet,
-          allergens: user.allergens,
-        }
-      : defaultCatalogContext(initialCity),
-  );
+  try {
+    const db = await getDb();
+    const cookieToken = await getSessionCookieToken();
+    const fullUser = cookieToken ? await getUserBySessionToken(db, cookieToken) : null;
+    user = fullUser;
+    initialCity = fullUser?.city ?? 'Bengaluru';
+
+    const catalog = await searchRestaurants(
+      db,
+      {
+        city: initialCity,
+        include_closed: true,
+        safe_only: Boolean(fullUser),
+        limit: 25,
+        sort: 'rating',
+      },
+      fullUser
+        ? {
+            city: fullUser.city,
+            lat: fullUser.lat,
+            lng: fullUser.lng,
+            diet: fullUser.diet,
+            allergens: fullUser.allergens,
+          }
+        : defaultCatalogContext(initialCity),
+    );
+    initialRestaurants = catalog.restaurants;
+  } catch {
+    initialRestaurants = [];
+  }
 
   return (
     <RestaurantsBrowser
       initialUser={user}
-      initialRestaurants={catalog.restaurants}
+      initialRestaurants={initialRestaurants}
       initialCity={initialCity}
     />
   );

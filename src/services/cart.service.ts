@@ -99,6 +99,34 @@ export async function getCartDto(
       },
       { diet: user.diet, allergens: user.allergens },
     );
+    if (!safety.eligible || !(restaurantDto?.is_open ?? true) || (restaurantDto ? !checkCityMatch(restaurantDto, user.city).ok : false)) {
+      const reasons = [...safety.reasons];
+      if (restaurantDto && !restaurantDto.is_open) {
+        reasons.push(`${restaurantDto.name} is currently closed.`);
+      }
+      if (restaurantDto && !checkCityMatch(restaurantDto, user.city).ok) {
+        reasons.push(`${restaurantDto.name} is in ${restaurantDto.city}, outside your city (${user.city}).`);
+      }
+      return {
+        dish_id: dish.id,
+        name: dish.name,
+        disambiguation_label: formatDishDisambiguation({
+          name: dish.name,
+          priceInr: dish.priceInr,
+          prepMinutes: dish.prepMinutes,
+        }),
+        quantity,
+        unit_price_inr: dish.priceInr,
+        line_total_inr: dish.priceInr * quantity,
+        veg_type: dish.vegType as VegType,
+        jain_friendly: dish.jainFriendly,
+        spice_level: dish.spiceLevel,
+        allergens: dish.allergens,
+        prep_minutes: dish.prepMinutes,
+        eligible: false,
+        ineligible_reasons: reasons,
+      };
+    }
     return {
       dish_id: dish.id,
       name: dish.name,
@@ -115,10 +143,8 @@ export async function getCartDto(
       spice_level: dish.spiceLevel,
       allergens: dish.allergens,
       prep_minutes: dish.prepMinutes,
-      eligible:
-        safety.eligible &&
-        (restaurantDto ? restaurantDto.is_open && restaurantDto.city === user.city : true),
-      ineligible_reasons: safety.reasons,
+      eligible: true,
+      ineligible_reasons: [] as string[],
     };
   });
 
@@ -161,7 +187,9 @@ export async function getCartDto(
 
   const allItemsEligible =
     items.every((i) => i.eligible) &&
-    (restaurantDto ? restaurantDto.is_open && restaurantDto.city === user.city : true);
+    (restaurantDto
+      ? restaurantDto.is_open && checkCityMatch(restaurantDto, user.city).ok
+      : true);
 
   const activeConfirmation =
     activeCfm && currentHash && activeCfm.cartHash === currentHash && allItemsEligible

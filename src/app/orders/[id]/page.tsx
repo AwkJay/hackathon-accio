@@ -1,6 +1,6 @@
 'use client';
 
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, FastForward, XCircle } from 'lucide-react';
@@ -26,6 +26,7 @@ const STAGES = ['PLACED', 'ACCEPTED', 'PREPARING', 'OUT_FOR_DELIVERY', 'DELIVERE
 
 export default function OrderDetailPage() {
   const params = useParams<{ id: string }>();
+  const router = useRouter();
   const [user, setUser] = useState<NavUser | null>(null);
   const [order, setOrder] = useState<OrderDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -38,6 +39,12 @@ export default function OrderDetailPage() {
         if (j?.user) setUser(j.user);
       });
   }, []);
+
+  async function handleLogout() {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    setUser(null);
+    router.push('/');
+  }
 
   useEffect(() => {
     if (!params?.id) return;
@@ -125,9 +132,16 @@ export default function OrderDetailPage() {
 
   const stageIdx = order ? STAGES.indexOf(order.status) : -1;
 
+  const badgeTone =
+    order?.status === 'CANCELLED'
+      ? 'bg-crimson-soft text-crimson'
+      : order?.status === 'DELIVERED'
+        ? 'bg-emerald-soft text-emerald'
+        : 'bg-subtle text-ink';
+
   return (
     <div className="min-h-screen bg-paper">
-      <AppNav user={user} />
+      <AppNav user={user} onLogout={user ? handleLogout : undefined} />
       <main className="mx-auto max-w-3xl px-4 py-8">
         <Link
           href="/orders"
@@ -143,23 +157,30 @@ export default function OrderDetailPage() {
         )}
 
         {order && (
-          <div className="mt-4 space-y-5 rounded-xl border border-hairline bg-surface p-6">
+          <div className="surface-elevated mt-4 space-y-5 rounded-2xl border border-hairline bg-surface p-6">
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-hairline pb-4">
               <div>
-                <p className="font-mono text-[11px] text-ink-muted">
-                  Live SSE Stream · {order.order_id}
+                <p className="font-mono text-xs text-ink-muted">
+                  {order.order_id}
                 </p>
-                <h1 className="mt-1 font-display text-2xl font-semibold text-ink">
+                <h1 className="mt-1 text-2xl font-semibold tracking-tight text-ink">
                   {order.restaurant_name}
                 </h1>
                 <p className="mt-0.5 text-xs text-ink-secondary">
                   Delivering to {order.delivery_address}
                 </p>
               </div>
-              <span className="rounded-full bg-emerald-soft px-3 py-1 font-mono text-xs font-semibold uppercase text-emerald">
+              <span className={`rounded-full px-3 py-1 font-mono text-xs font-medium uppercase ${badgeTone}`}>
                 {order.status}
               </span>
             </div>
+
+            {order.status === 'CANCELLED' && (
+              <p className="rounded-lg border border-crimson/20 bg-crimson-soft px-3.5 py-2.5 text-xs text-crimson">
+                Order cancelled. Simulated refund of{' '}
+                <strong className="font-mono font-tabular">₹{order.total_inr}</strong> initiated (demo mode).
+              </p>
+            )}
 
             {order.status !== 'CANCELLED' && (
               <div>

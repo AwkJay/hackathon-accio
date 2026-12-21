@@ -14,9 +14,9 @@ export default function OpenGraphImage() {
           display: 'flex',
           flexDirection: 'column',
           justifyContent: 'space-between',
-          backgroundColor: '#FAF8F5',
+          backgroundColor: '#F7F8FA',
           padding: '72px',
-          color: '#181614',
+          color: '#0F172A',
           fontFamily: 'sans-serif',
         }}
       >
@@ -25,11 +25,11 @@ export default function OpenGraphImage() {
             style={{
               width: '28px',
               height: '28px',
-              borderRadius: '999px',
-              backgroundColor: '#C2410C',
+              borderRadius: '8px',
+              backgroundColor: '#0F766E',
             }}
           />
-          <span style={{ fontSize: '30px', fontWeight: 700, letterSpacing: '-0.02em' }}>
+          <span style={{ fontSize: '30px', fontWeight: 700, letterSpacing: '-0.03em' }}>
             Twiggy Genie
           </span>
         </div>
@@ -39,16 +39,16 @@ export default function OpenGraphImage() {
             style={{
               fontSize: '64px',
               fontWeight: 700,
-              lineHeight: 1.08,
-              letterSpacing: '-0.03em',
+              lineHeight: 1.06,
+              letterSpacing: '-0.035em',
               maxWidth: '980px',
             }}
           >
-            Zero-trust food ordering over remote MCP.
+            Order safely from any AI assistant.
           </div>
-          <div style={{ fontSize: '26px', color: '#5A554E', maxWidth: '880px' }}>
-            Postgres-enforced dietary, allergen, closed-restaurant, same-city, single-use
-            confirmation_id, and &gt;₹2,000 double-confirmation guardrails.
+          <div style={{ fontSize: '26px', color: '#475569', maxWidth: '880px' }}>
+            Remote Streamable HTTP MCP server with Postgres-enforced dietary, allergen,
+            closed-restaurant, same-city, single-use confirmation_id, and &gt;₹2,000 gates.
           </div>
         </div>
 
@@ -56,16 +56,16 @@ export default function OpenGraphImage() {
           style={{
             display: 'flex',
             gap: '40px',
-            borderTop: '2px solid #E5DFD5',
+            borderTop: '2px solid #E2E6ED',
             paddingTop: '28px',
             fontSize: '22px',
-            color: '#15803D',
+            color: '#0F766E',
             fontWeight: 600,
           }}
         >
           <span>120 Restaurants · 3,000 Dishes</span>
-          <span>8/8 Injections Trapped</span>
-          <span>Streamable HTTP /mcp</span>
+          <span>8/8 Injections Sanitized</span>
+          <span>29/29 Red-Team Verified</span>
         </div>
       </div>
     ),

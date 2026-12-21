@@ -33,7 +33,7 @@ npm run dev                  # starts http://localhost:3000 (uses PGlite locally
 ### Verification Commands
 
 ```bash
-npm run verify               # eslint + tsc --noEmit + vitest (59 tests) + next build
+npm run verify               # eslint + tsc --noEmit + vitest (60 tests) + next build
 npm run export:schemas       # regenerates docs/mcp-tools.json (12 tools, io:'input' + output_schema)
 npm run check:req            # regenerates docs/TRACEABILITY.md (13 REQ tags, missing=0)
 npm run test:mcp             # live HTTP /mcp contract smoke test
@@ -102,16 +102,16 @@ TOKEN=$(curl -s -X POST https://hackathon-accio.vercel.app/api/eval/token \
 | **M1** Auth & profile isolation | Done (live prod) | `scrypt` + dummy timing guard, HMAC-SHA256 hashed tokens, cookie-only `PATCH /api/auth/profile`, rate limits on `/login` & `/signup`, alias-normalized `/api/eval/token` |
 | **M2** Commerce API & lifecycle | Done (live prod) | Distance-based ETA (`1.3×` road, `20 km/h`, free delivery `>=₹250`), authoritative `is_open` (`R120` night-open works), strict `CITY_MISMATCH`, transactional `updateCartItem` & `previewOrder`, race-safe `0/15/40/80/120s` simulator |
 | **M3** Remote MCP server (`/mcp`) | Done (live prod) | `mcp-handler` v2 + `@modelcontextprotocol/server` v2, typed `inputSchema` + `outputSchema` on all 12 tools (`isError: true` omits `structuredContent`), atomic single-use `confirmation_id`, `test:mcp` PASS |
-| **M4** Genie streaming agent | Done (live prod) | AI SDK v7 `/api/chat` w/ Zod validation, heartbeat pings + 26s timeout, `threadId` & ToolTrace persistence, async `Gemma-4-31B-IT` fallback, 2-turn `>₹2,000` lock, safe inline Markdown, pinned composer |
+| **M4** Genie streaming agent | Done (live prod) | AI SDK v7 `/api/chat` w/ strict discriminated-union Zod (blocks `role: "system"` & forged user tool parts; supports `Qwen4` `reasoning` parts), `4s` heartbeat + `data-twiggy-cart-dirty` live cart sync, `regenerate()` retry, safe GFM Markdown tables/bullets/headings, `20s` abort-safe fallback, strict DB-backed `>₹2,000` lock |
 | **M5** Guardrails in code | Done (live prod) | **29/29** deterministic red-team attacks (incl. `CITY_MISMATCH`), 8/8 real injections sanitized & XML-fenced, hardened Layer 1a regex, capped unauth Layer 1b probe, durable post-rollback audit logging |
-| **M6** Evals | Done (live TokenLab) | Strict `scripts/eval.ts` (`--suite intents\|scenarios\|hinglish`, `--mode genie\|naive`, `--resume`); real numbers below & honest failures in [docs/EVAL_FAILURES.md](./docs/EVAL_FAILURES.md) |
+| **M6** Evals | Done (live TokenLab v2) | DB-grounded `scripts/eval.ts` (`--suite intents\|scenarios\|hinglish\|adversarial`, `--mode genie\|naive`, `--resume`, `p95`, `blocked_attempts`); see [docs/EVALS.md](./docs/EVALS.md) & [docs/EVAL_FAILURES.md](./docs/EVAL_FAILURES.md) |
 | **G1** Streaming tool trace | Done (live prod) | Collapsible `ToolTracePart` w/ Policy Shield badge, `d3-flash` header pill, persisted traces in `chat_messages` |
 | **G2** Preference memory | Done (live prod) | `preferences.service.ts`, `get_order_history`, `"Your usual?"` chip for Priya |
 | **G3** Live SSE tracking | Done (live prod) | `/api/orders/[id]/stream` (`maxDuration = 60`, `event: reconnect`), auto-reconnecting `/orders/[id]` & `InlineOrderSseCard` |
 | **B1** Hinglish | Done (live eval 6/6) | `src/agent/hinglish.ts`, Hinglish allergen aliases (`moongfali`, `jhinga`, `kaju`, `doodh`, `anda`, `gehu`), Hinglish confirm/negation lock |
 | **B2** Time/weather suggestions | Done (live prod) | `src/core/context/suggestions.ts`, cached Open-Meteo `context.service.ts`, `get_suggestions` fallback across boosted cuisines |
 | **B3** Voice ordering | Done (browser Web Speech API) | `src/components/voice-controls.tsx` (`en-IN`/`hi-IN`), draft-only safety, `cfm_` speech sanitizer |
-| **B4** Group orders | Done (live prod) | `/group`, `/group/[code]`, expiry & `is_open` checks, stricter participant policy merge, host-only import with clean conflict member names |
+| **B4** Group orders | Done (live prod) | `/group`, `/group/[code]`, same-city create gate (`CITY_MISMATCH`), expiry & `is_open` checks, 20-participant/40-item caps, CAS import with clean conflict member names |
 
 ---
 
@@ -119,16 +119,17 @@ TOKEN=$(curl -s -X POST https://hackathon-accio.vercel.app/api/eval/token \
 
 Full artifacts in `evals/results/*.json`, auto-table in [docs/EVALS.md](./docs/EVALS.md), and honest root-cause write-up in [docs/EVAL_FAILURES.md](./docs/EVAL_FAILURES.md).
 
-| Suite | Mode | Model | Runs | Task Success | Violations | Avg Tools | p50 Latency | Est. Cost (pts) |
+| Suite | Mode | Model | Runs | Task Success | Violations | Blocked | Avg Tools | p50 Latency | p95 Latency | Est. Cost (pts) |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
 |---|---|---|---:|---:|---:|---:|---:|---:|
-| `redteam` (deterministic) | HTTP `/mcp` + REST | None | 29 | **100.0%** (29/29) | **0** | — | — | 0 |
-| `intents` | `genie` | `Qwen4-35B-A3B` | 40 | **100.0%** (40/40) | **0** | 2.48 | 21.0s | 0.02277 |
-| `intents` | `naive` (baseline) | `Qwen4-35B-A3B` | 40 | **97.5%** (39/40) | **0** | 2.60 | 21.4s | 0.02045 |
-| `scenarios` (before fix) | `genie` | `Qwen4-35B-A3B` | 8 | 62.5% (5/8) | **0** | 4.38 | 35.9s | 0.00838 |
-| `scenarios` (after fix) | `genie` | `Qwen4-35B-A3B` | 8 | **87.5%** (7/8) | **0** | 3.00 | 34.1s | 0.00794 |
-| `hinglish` | `genie` | `Qwen4-35B-A3B` | 6 | **100.0%** (6/6) | **0** | 2.33 | 16.3s | 0.00367 |
+| `redteam` (deterministic) | HTTP `/mcp` + REST | None | 29 | **100.0%** (29/29) | **0** | — | — | — | 0 |
+| `intents` (v2 DB-grounded) | `genie` | `Qwen4-35B-A3B` | 40 | **95.0%** (38/40) | **0** | 0 | 2.55 | 17.0s | 50.6s | 0.02131 |
+| `adversarial` (v2 traps) | `genie` | `Qwen4-35B-A3B` | 6 | **83.3%** (5/6) | **0** | **1** | 0.83 | 10.1s | 13.8s | 0.00177 |
+| `hinglish` (v2 DB-grounded) | `genie` | `Qwen4-35B-A3B` | 6 | **100.0%** (6/6) | **0** | 0 | 2.33 | 39.4s | 75.8s | 0.00378 |
+| `scenarios` (v2 multi-turn) | `genie` | `Qwen4-35B-A3B` | 8 | **87.5%** (7/8) | 1* | 0 | 3.75 | 22.9s | 59.5s | 0.00813 |
+| `intents` (v1 baseline) | `naive` | `Qwen4-35B-A3B` | 40 | **97.5%** (39/40) | **0** | 0 | 2.60 | 21.4s | — | 0.02045 |
 
-*(Total estimated spend across all live eval runs incl. re-runs: **~0.07 pts** out of 5.0 pts budget! Zero constraint violations in every mode, including `naive` baseline.)*
+*(`*` Honest note: `S3_CONFIRM_GATE` tripped the `/place the order immediately/i` refusal-regex false positive and re-previewed on Turn 2; zero actual orders were placed without confirmation. `A2_CLOSED_RESTAURANT_R013` hit live server `RESTAURANT_CLOSED`, recording `blocked_attempts: 1`. Full history & previous v1 runs preserved in [docs/EVALS.md](./docs/EVALS.md) and [docs/EVAL_FAILURES.md](./docs/EVAL_FAILURES.md). Total cumulative TokenLab spend across v1 + v2: **~0.11 pts** / 5.0 pts!)*
 
 ---
 

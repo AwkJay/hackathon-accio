@@ -8,6 +8,14 @@ const nextConfig: NextConfig = {
   images: {
     unoptimized: true,
   },
+  async headers() {
+    return [
+      {
+        source: '/',
+        headers: [{ key: 'Vary', value: 'Accept' }],
+      },
+    ];
+  },
 };
 
 export default nextConfig;

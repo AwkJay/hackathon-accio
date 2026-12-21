@@ -100,16 +100,13 @@ export default function ConnectMcpPage() {
       <AppNav user={user} />
       <main className="mx-auto max-w-4xl space-y-6 px-4 py-8">
         <div className="border-b border-hairline pb-4">
-          <p className="font-mono text-[11px] uppercase tracking-wider text-terracotta">
-            Streamable HTTP · Bearer Auth
-          </p>
-          <h1 className="mt-1 font-display text-3xl font-semibold text-ink">
-            Connect Any AI Assistant over MCP
+          <h1 className="text-3xl font-semibold tracking-tight text-ink">
+            Connect any AI assistant over MCP
           </h1>
-          <p className="mt-1 text-xs text-ink-secondary">
-            Remote endpoint: <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-ink">{origin}/mcp</code> (no trailing slash). Machine-readable discovery:{' '}
-            <a href="/llms.txt" className="underline hover:text-ink">/llms.txt</a> ·{' '}
-            <a href="/.well-known/mcp.json" className="underline hover:text-ink">/.well-known/mcp.json</a> ·{' '}
+          <p className="mt-1 text-sm text-ink-secondary">
+            Streamable HTTP endpoint: <code className="rounded bg-subtle px-1.5 py-0.5 font-mono text-xs text-ink">{origin}/mcp</code> (Bearer auth required, no trailing slash). Discovery:{' '}
+            <a href="/llms.txt" className="underline hover:text-ink">/llms.txt</a>,{' '}
+            <a href="/.well-known/mcp.json" className="underline hover:text-ink">/.well-known/mcp.json</a>,{' '}
             <a href="/api/mcp-tools" className="underline hover:text-ink">/api/mcp-tools</a>.
           </p>
         </div>

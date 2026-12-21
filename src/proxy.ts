@@ -70,7 +70,8 @@ export function proxy(req: NextRequest) {
   }
 
   if (wantsMarkdown && !isKnownRoute(pathname)) {
-    const md404 = `# 404 — Page Not Found\n\nNo resource exists at \`${pathname}\` on Twiggy Genie.\n\nHelpful links:\n- [Home](${BASE_URL}/)\n- [llms.txt](${BASE_URL}/llms.txt)\n- [MCP Server Card](${BASE_URL}/.well-known/mcp.json)\n- [Tool Schemas](${BASE_URL}/api/mcp-tools)\n- [Sitemap](${BASE_URL}/sitemap.xml)\n`;
+    const safePath = pathname.replace(/[`<>\r\n]/g, '');
+    const md404 = `# 404 — Page Not Found\n\nNo resource exists at \`${safePath}\` on Twiggy Genie.\n\nHelpful links:\n- [Home](${BASE_URL}/)\n- [llms.txt](${BASE_URL}/llms.txt)\n- [MCP Server Card](${BASE_URL}/.well-known/mcp.json)\n- [Tool Schemas](${BASE_URL}/api/mcp-tools)\n- [Sitemap](${BASE_URL}/sitemap.xml)\n`;
     return new NextResponse(md404, {
       status: 404,
       headers: {

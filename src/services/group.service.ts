@@ -12,7 +12,7 @@ import {
   computeGroupAllergenIntersection,
 } from '@/core/group/intersection';
 import type { Diet, VegType } from '@/core/policy/normalize';
-import { checkRestaurantOrderable } from '@/core/policy/safety';
+import { checkCityMatch, checkRestaurantOrderable } from '@/core/policy/safety';
 import { generateId, generateShortCode } from '@/lib/crypto';
 import type { SafeUserProfile } from '@/services/auth.service';
 import { addToCart } from '@/services/cart.service';
@@ -30,6 +30,9 @@ const DIET_STRICTNESS: Record<Diet, number> = {
 function mergeStricterDiet(a: Diet, b: Diet): Diet {
   return DIET_STRICTNESS[b] > DIET_STRICTNESS[a] ? b : a;
 }
+
+const MAX_GROUP_PARTICIPANTS = 20;
+const MAX_GROUP_ITEMS = 40;
 
 export async function createGroupOrder(
   db: AppDatabase,
@@ -58,6 +61,15 @@ export async function createGroupOrder(
       code: 'RESTAURANT_CLOSED',
       httpStatus: 409,
       message: openCheck.reason!,
+    });
+  }
+  const cityCheck = checkCityMatch(rest, host.city);
+  if (!cityCheck.ok) {
+    throw new DomainError({
+      code: 'CITY_MISMATCH',
+      httpStatus: 422,
+      message: cityCheck.reason!,
+      violatedConstraints: ['CITY_MISMATCH'],
     });
   }
 
@@ -243,6 +255,24 @@ export async function addGroupOrderItem(
     const existingIdx = participants.findIndex(
       (p) => p.name.toLowerCase() === input.member_name.toLowerCase(),
     );
+    if (existingIdx < 0 && participants.length >= MAX_GROUP_PARTICIPANTS) {
+      throw new DomainError({
+        code: 'CONFLICT',
+        httpStatus: 409,
+        message: `Group order reached maximum limit of ${MAX_GROUP_PARTICIPANTS} participants.`,
+      });
+    }
+    const existingItemRows = await txDb
+      .select({ id: groupOrderItems.id })
+      .from(groupOrderItems)
+      .where(eq(groupOrderItems.groupOrderId, group.id));
+    if (existingItemRows.length >= MAX_GROUP_ITEMS) {
+      throw new DomainError({
+        code: 'CONFLICT',
+        httpStatus: 409,
+        message: `Group order reached maximum limit of ${MAX_GROUP_ITEMS} items.`,
+      });
+    }
     const nextParticipants =
       existingIdx >= 0
         ? participants.map((p, idx) => {
@@ -371,7 +401,7 @@ export async function importGroupToHostCart(
     await db
       .update(groupOrders)
       .set({ status: 'IMPORTED' })
-      .where(eq(groupOrders.id, group.id));
+      .where(and(eq(groupOrders.id, group.id), eq(groupOrders.status, 'OPEN')));
   }
 
   return {

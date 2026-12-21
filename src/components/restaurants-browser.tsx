@@ -72,8 +72,19 @@ export function RestaurantsBrowser({
   } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
+  const menuAbortRef = useRef<AbortController | null>(null);
   const reqIdRef = useRef(0);
+  const menuReqIdRef = useRef(0);
   const didMountRef = useRef(false);
+
+  useEffect(() => {
+    if (!selectedRest) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedRest(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [selectedRest]);
 
   useEffect(() => {
     if (initialUser) return;
@@ -136,12 +147,24 @@ export function RestaurantsBrowser({
   }, [fetchList]);
 
   async function openMenu(rest: RestaurantCard) {
+    menuAbortRef.current?.abort();
+    const controller = new AbortController();
+    menuAbortRef.current = controller;
+    const myReqId = ++menuReqIdRef.current;
+
     setSelectedRest(rest);
+    setMenuDishes([]);
     setCartFeedback(null);
-    const res = await fetch(`/api/restaurants/${rest.id}?safe_only=false&limit=50`);
-    if (res.ok) {
-      const j = (await res.json()) as { dishes: MenuDish[] };
-      setMenuDishes(j.dishes);
+    try {
+      const res = await fetch(`/api/restaurants/${rest.id}?safe_only=false&limit=50`, {
+        signal: controller.signal,
+      });
+      if (res.ok && myReqId === menuReqIdRef.current) {
+        const j = (await res.json()) as { dishes: MenuDish[] };
+        setMenuDishes(j.dishes);
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
     }
   }
 
@@ -176,14 +199,14 @@ export function RestaurantsBrowser({
       <main className="mx-auto max-w-[1280px] px-4 py-8">
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-hairline pb-5">
           <div>
-            <p className="font-mono text-[11px] uppercase tracking-wider text-terracotta">
-              Commerce API · Direct Filter View
-            </p>
-            <h1 className="mt-1 font-display text-3xl font-semibold tracking-tight text-ink">
+            <h1 className="text-3xl font-semibold tracking-tight text-ink">
               Restaurants &amp; Menus
             </h1>
+            <p className="mt-1 text-sm text-ink-secondary">
+              Browse 120 seeded kitchens with real ETA, allergen, and closed-restaurant rules.
+            </p>
           </div>
-          <p className="font-mono text-xs text-ink-secondary" aria-live="polite">
+          <p className="font-mono text-xs text-ink-secondary font-tabular" aria-live="polite">
             {loading ? 'Updating… ' : ''}
             {restaurants.length} {restaurants.length === 1 ? 'match' : 'matches'} shown
           </p>
@@ -338,8 +361,18 @@ export function RestaurantsBrowser({
 
         {/* Menu Drawer Modal */}
         {selectedRest && (
-          <div className="fixed inset-0 z-50 flex justify-end bg-ink/35">
-            <div className="flex h-full w-full max-w-xl flex-col border-l border-hairline bg-surface">
+          <div
+            className="fixed inset-0 z-50 flex justify-end bg-ink/35"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setSelectedRest(null);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label={`${selectedRest.name} menu`}
+              className="flex h-full w-full max-w-xl flex-col border-l border-hairline bg-surface"
+            >
               <div className="flex items-start justify-between border-b border-hairline p-4">
                 <div>
                   <p className="font-mono text-[10px] text-ink-muted">

@@ -108,27 +108,27 @@ export function AuthPanel({
   }
 
   return (
-    <div className="w-full max-w-md rounded-xl border border-hairline bg-surface p-6">
-      <div className="flex items-center justify-between border-b border-hairline pb-4">
+    <div className="surface-elevated w-full max-w-md rounded-2xl border border-hairline bg-surface p-6">
+      <div className="flex items-start justify-between border-b border-hairline pb-4">
         <div>
-          <p className="font-mono text-[11px] font-medium tracking-wider text-terracotta uppercase">
-            Zero-Trust Food MCP
-          </p>
           {headingLevel === 'h1' ? (
-            <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight text-ink">
+            <h1 className="text-[22px] font-semibold tracking-tight text-ink">
               {mode === 'login' ? 'Sign in to Genie' : 'Create your profile'}
             </h1>
           ) : (
-            <h2 className="mt-1 font-display text-2xl font-semibold tracking-tight text-ink">
+            <h2 className="text-[22px] font-semibold tracking-tight text-ink">
               {mode === 'login' ? 'Sign in to Genie' : 'Create your profile'}
             </h2>
           )}
+          <p className="mt-1 text-xs text-ink-secondary">
+            Choose a seeded demo account or sign in with your own profile.
+          </p>
         </div>
-        <ShieldCheck className="h-5 w-5 text-emerald" aria-hidden="true" />
+        <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-terracotta" aria-hidden="true" />
       </div>
 
       <div className="mt-4 space-y-2">
-        <p className="text-[11px] font-medium tracking-wide text-ink-secondary uppercase">
+        <p className="text-xs font-medium text-ink-secondary">
           One-click demo accounts
         </p>
         <div className="grid gap-2">
@@ -138,15 +138,18 @@ export function AuthPanel({
               type="button"
               disabled={loading}
               onClick={() => quickDemoLogin(d.email)}
-              className="flex items-center justify-between rounded-lg border border-hairline bg-paper px-3 py-2 text-left transition-colors hover:border-terracotta disabled:opacity-60"
+              className="flex items-center justify-between gap-2 rounded-lg border border-hairline bg-paper px-3 py-2.5 text-left transition-colors hover:border-terracotta hover:bg-surface disabled:opacity-60"
             >
-              <span className="text-xs font-semibold text-ink">{d.label}</span>
-              <span className="font-mono text-[10px] text-ink-secondary">{d.meta}</span>
+              <span className="text-[13px] font-medium text-ink">{d.label}</span>
+              <span className="text-[11px] text-ink-secondary">{d.meta}</span>
             </button>
           ))}
         </div>
-        <p className="font-mono text-[10px] text-ink-muted">
-          Manual test credentials: priya@twiggy.demo · arjun@twiggy.demo · meera@twiggy.demo (password: TwiggyDemo!2026)
+        <p className="text-[11px] text-ink-muted">
+          Password for manual login:{' '}
+          <code className="rounded bg-subtle px-1 py-0.5 font-mono text-[10px] text-ink">
+            TwiggyDemo!2026
+          </code>
         </p>
       </div>
 

@@ -1,27 +1,32 @@
 @import "tailwindcss";
 
+/*
+ * Modern Architectural Light + Deep Botanical Teal System
+ * Crisp Geist neo-grotesque for display & body; Geist Mono strictly for IDs, code, and tabular numbers.
+ * Semantic token names kept compatible with existing utility classes while retiring warm-cream/terracotta defaults.
+ */
 @theme inline {
-  --color-paper: #faf7f2;
+  --color-paper: #f7f8fa;
   --color-surface: #ffffff;
-  --color-subtle: #f3ede4;
-  --color-hairline: #e6ded3;
-  --color-border-strong: #cfc3b3;
-  --color-ink: #1f1a17;
-  --color-ink-secondary: #5c524b;
-  --color-ink-muted: #7a6f67;
-  --color-terracotta: #c8431d;
-  --color-terracotta-hover: #a93616;
-  --color-turmeric: #b87b00;
-  --color-turmeric-soft: #fbf3dc;
-  --color-emerald: #1b7a54;
-  --color-emerald-soft: #e6f4ed;
-  --color-crimson: #b42318;
-  --color-crimson-soft: #fceae8;
-  --color-trust-slate: #334155;
+  --color-subtle: #eef0f4;
+  --color-hairline: #e2e6ed;
+  --color-border-strong: #c7cfd9;
+  --color-ink: #0f172a;
+  --color-ink-secondary: #475569;
+  --color-ink-muted: #64748b;
+  --color-terracotta: #0f766e;
+  --color-terracotta-hover: #0d5f59;
+  --color-turmeric: #b45309;
+  --color-turmeric-soft: #fef3c7;
+  --color-emerald: #15803d;
+  --color-emerald-soft: #ecfdf3;
+  --color-crimson: #be123c;
+  --color-crimson-soft: #fff1f2;
+  --color-trust-slate: #1e293b;
 
-  --font-display: var(--font-fraunces), Georgia, serif;
-  --font-sans: var(--font-plus-jakarta-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+  --font-display: var(--font-geist), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
 }
 
 :root {
@@ -30,22 +35,65 @@
 
 html,
 body {
-  background-color: #faf7f2;
-  color: #1f1a17;
+  background-color: #f7f8fa;
+  color: #0f172a;
+  caret-color: #0f766e;
 }
 
 body {
   font-family: var(--font-sans);
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+h1,
+h2,
+h3 {
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+a {
+  text-underline-offset: 3px;
 }
 
 .font-tabular {
   font-variant-numeric: tabular-nums;
 }
 
+.surface-elevated {
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 8px 24px -12px rgba(15, 23, 42, 0.08);
+}
+
+/* Refined custom scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: #94a3b8;
+}
+
 :focus-visible {
-  outline: 2px solid #c8431d;
+  outline: 2px solid #0f766e;
   outline-offset: 2px;
 }
 

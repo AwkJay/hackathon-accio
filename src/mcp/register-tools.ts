@@ -254,7 +254,7 @@ export const TOOL_METADATA = [
     name: 'add_to_cart',
     required: true,
     description:
-      'Add a dish by dish_id to the user cart. Enforces allergen, diet (veg/jain/eggetarian/nonveg), closed-restaurant, and single-restaurant gates in code. Returns safe alternatives when blocked.',
+      'Add a dish by dish_id to the user cart. Enforces allergen, diet (veg/jain/eggetarian/nonveg), closed-restaurant, same-city (CITY_MISMATCH), and single-restaurant gates in code. Returns safe alternatives when blocked.',
     schema: AddToCartInputSchema,
     outputSchema: AddToCartOutputSchema,
   },

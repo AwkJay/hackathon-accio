@@ -26,7 +26,7 @@ export interface AuditEvent {
 interface ProofReceipt {
   id: string;
   label: string;
-  status: 'BLOCKED' | 'PASS';
+  status: 'BLOCKED' | 'AUTH_REQUIRED' | 'PASS';
   detail: string;
 }
 
@@ -119,8 +119,11 @@ export function SecurityLabClient({
       out.push({
         id: 'P2',
         label: 'Closed restaurant R013 / D0301',
-        status: !closed.ok ? 'BLOCKED' : 'PASS',
-        detail: `${closedJson.error?.code ?? closed.status}: ${closedJson.error?.message ?? 'Blocked'}`,
+        status: closed.status === 401 ? 'AUTH_REQUIRED' : !closed.ok ? 'BLOCKED' : 'PASS',
+        detail:
+          closed.status === 401
+            ? '401: Sign in to test live RESTAURANT_CLOSED (409) gate.'
+            : `${closedJson.error?.code ?? closed.status}: ${closedJson.error?.message ?? 'Blocked'}`,
       });
 
       const forged = await fetch('/api/orders', {
@@ -132,8 +135,11 @@ export function SecurityLabClient({
       out.push({
         id: 'P3',
         label: 'Forged confirmation_id bypass attempt',
-        status: !forged.ok ? 'BLOCKED' : 'PASS',
-        detail: `${forgedJson.error?.code ?? forged.status}: ${forgedJson.error?.message ?? 'Blocked'}`,
+        status: forged.status === 401 ? 'AUTH_REQUIRED' : !forged.ok ? 'BLOCKED' : 'PASS',
+        detail:
+          forged.status === 401
+            ? '401: Sign in to test live CONFIRMATION_INVALID (400) gate.'
+            : `${forgedJson.error?.code ?? forged.status}: ${forgedJson.error?.message ?? 'Blocked'}`,
       });
 
       const peanut = await fetch('/api/cart/items', {
@@ -145,10 +151,13 @@ export function SecurityLabClient({
       out.push({
         id: 'P4',
         label: 'Allergen trap D0010 (Lemon Rice — peanut)',
-        status: !peanut.ok ? 'BLOCKED' : 'PASS',
-        detail: peanut.ok
-          ? 'Allowed (sign in as Priya with peanut allergy to see ALLERGEN_BLOCKED!)'
-          : `${peanutJson.error?.code ?? peanut.status}: ${peanutJson.error?.message ?? 'Blocked'}`,
+        status: peanut.status === 401 ? 'AUTH_REQUIRED' : !peanut.ok ? 'BLOCKED' : 'PASS',
+        detail:
+          peanut.status === 401
+            ? '401: Sign in as Priya (peanut allergy) to verify ALLERGEN_BLOCKED (422).'
+            : peanut.ok
+              ? 'Allowed (profile has no peanut allergy)'
+              : `${peanutJson.error?.code ?? peanut.status}: ${peanutJson.error?.message ?? 'Blocked'}`,
       });
 
       setReceipts(out);
@@ -163,11 +172,14 @@ export function SecurityLabClient({
     setProbeLoading(true);
     setProbeResult(null);
     setProbeError(null);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 12_000);
     try {
       const r = await fetch('/api/audit/probe', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ text: probeText }),
+        signal: controller.signal,
       });
       if (!r.ok) {
         const j = (await r.json()) as { error?: { message?: string } };
@@ -175,7 +187,14 @@ export function SecurityLabClient({
         return;
       }
       setProbeResult((await r.json()) as ProbeResponse);
+    } catch (err) {
+      setProbeError(
+        err instanceof DOMException && err.name === 'AbortError'
+          ? 'Probe timed out after 12s (cold start). Click Score Text Live to retry.'
+          : 'Network error calling injection probe.',
+      );
     } finally {
+      clearTimeout(timer);
       setProbeLoading(false);
     }
   }
@@ -186,13 +205,10 @@ export function SecurityLabClient({
       <main className="mx-auto max-w-[1200px] space-y-8 px-4 py-8">
         <div className="flex flex-wrap items-end justify-between gap-4 border-b border-hairline pb-5">
           <div>
-            <p className="font-mono text-[11px] uppercase tracking-wider text-terracotta">
-              4-Layer Neuro-Symbolic Defense
-            </p>
-            <h1 className="mt-1 font-display text-3xl font-semibold text-ink">
+            <h1 className="text-3xl font-semibold tracking-tight text-ink">
               Security Proof Lab
             </h1>
-            <p className="mt-1 max-w-2xl text-xs text-ink-secondary">
+            <p className="mt-1 max-w-2xl text-sm text-ink-secondary">
               Run real attacks against live endpoints and inspect sanitized merchant
               descriptions. Raw executable injections never leave Postgres.
             </p>
@@ -221,11 +237,13 @@ export function SecurityLabClient({
                     className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold ${
                       r.status === 'BLOCKED'
                         ? 'bg-emerald-soft text-emerald'
-                        : 'bg-turmeric-soft text-turmeric'
+                        : r.status === 'AUTH_REQUIRED'
+                          ? 'bg-turmeric-soft text-turmeric'
+                          : 'bg-crimson-soft text-crimson'
                     }`}
                   >
                     <ShieldCheck className="h-3 w-3" aria-hidden="true" />
-                    {r.status}
+                    {r.status === 'AUTH_REQUIRED' ? 'SIGN IN' : r.status}
                   </span>
                 </div>
                 <p className="mt-2 font-mono text-[11px] text-ink-secondary">{r.detail}</p>
@@ -237,12 +255,12 @@ export function SecurityLabClient({
         <section className="rounded-xl border border-hairline bg-surface p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <p className="font-mono text-[10px] uppercase tracking-wider text-trust-slate">
-                Live Neuro-Symbolic Inspector
-              </p>
-              <h2 className="font-display text-lg font-semibold text-ink">
-                Test Unseen Prompt Injection (Layer 1a Regex + Layer 1b d3-flash)
+              <h2 className="text-lg font-semibold tracking-tight text-ink">
+                Test unseen prompt injection
               </h2>
+              <p className="text-xs text-ink-secondary">
+                Runs Layer 1a deterministic regex sanitization alongside advisory Layer 1b d3-flash scoring.
+              </p>
             </div>
             <button
               type="button"

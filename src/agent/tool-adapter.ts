@@ -48,7 +48,6 @@ export interface AgentToolAdapterContext {
   user: SafeUserProfile;
   threadId: string;
   latestUserText: string;
-  previousAssistantText?: string;
   isStructuredButtonConfirm: boolean;
   onToolTrace?: (entry: {
     toolName: string;
@@ -56,6 +55,7 @@ export interface AgentToolAdapterContext {
     shield: string;
     ok: boolean;
   }) => void;
+  onCartChanged?: (toolName: string) => void;
 }
 
 function deriveShieldLabel(toolName: string, result: Record<string, unknown>): string {
@@ -220,6 +220,7 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
         traceWrap('add_to_cart', async () => {
           const res = await runAddToCart(execCtx, args);
           await setThreadStage(ctx.threadId, 'NONE', null);
+          ctx.onCartChanged?.('add_to_cart');
           return res;
         }),
     }),
@@ -230,6 +231,7 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
         traceWrap('update_cart_item', async () => {
           const res = await runUpdateCartItem(execCtx, args);
           await setThreadStage(ctx.threadId, 'NONE', null);
+          ctx.onCartChanged?.('update_cart_item');
           return res;
         }),
     }),
@@ -240,6 +242,7 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
         traceWrap('remove_from_cart', async () => {
           const res = await runRemoveFromCart(execCtx, args);
           await setThreadStage(ctx.threadId, 'NONE', null);
+          ctx.onCartChanged?.('remove_from_cart');
           return res;
         }),
     }),
@@ -257,6 +260,7 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
           const res = await runPreviewOrder(execCtx);
           previewCalledInCurrentTurn = true;
           await setThreadStage(ctx.threadId, 'AWAITING_FIRST_YES', res.confirmation_id);
+          ctx.onCartChanged?.('preview_order');
           return res;
         }),
     }),
@@ -313,18 +317,11 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
           const serverTotalInr = cfm.totalInr;
           const requiresHighValue =
             Boolean(cfm.requiresHighValueConfirm) || serverTotalInr > HIGH_VALUE_THRESHOLD_INR;
-          const prevText = ctx.previousAssistantText ?? '';
-          const formattedTotal = serverTotalInr.toLocaleString('en-IN');
-          const assistantAskedHighValueInPrevTurn =
-            requiresHighValue &&
-            (prevText.includes(`₹${serverTotalInr}`) || prevText.includes(`₹${formattedTotal}`)) &&
-            /\b(confirm|2,000|2000|re-?confirm|again|second)\b/i.test(prevText);
 
           const decision = evaluatePlaceOrderStageLock({
             userText: ctx.latestUserText,
             isStructuredButtonConfirm: ctx.isStructuredButtonConfirm,
             previewCalledInCurrentTurn,
-            assistantAskedHighValueInPrevTurn,
             requiresHighValue,
             currentStage,
             serverTotalInr,
@@ -366,6 +363,7 @@ export function buildGenieToolSet(ctx: AgentToolAdapterContext) {
             acknowledged_total_inr: args.acknowledged_total_inr,
           });
           await setThreadStage(ctx.threadId, 'NONE', null);
+          ctx.onCartChanged?.('place_order');
           return order;
         }),
     }),

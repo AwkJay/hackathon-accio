@@ -613,6 +613,10 @@ export function GenieStudio({
     setLastOrderId(null);
     setUser(null);
     setCart(null);
+    setPrefs(null);
+    setBlockedCount(0);
+    setContextChip(null);
+    setLastActionNote(null);
   }
 
   function handleNewChat() {
@@ -1097,6 +1101,7 @@ export function GenieStudio({
         <div className="hidden lg:block lg:h-[calc(100vh-5.5rem)] lg:sticky lg:top-[4.5rem]">
           <CartRail
             cart={cart}
+            defaultBudgetInr={user.default_budget_inr}
             onMutateQty={handleMutateQty}
             onClear={handleClearCart}
             onPreview={handlePreviewOrder}
@@ -1124,6 +1129,7 @@ export function GenieStudio({
             </div>
             <CartRail
               cart={cart}
+              defaultBudgetInr={user.default_budget_inr}
               onMutateQty={handleMutateQty}
               onClear={handleClearCart}
               onPreview={handlePreviewOrder}

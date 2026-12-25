@@ -450,7 +450,7 @@ export async function POST(req: Request) {
               messages: modelMessages,
               tools,
               abortSignal: attemptSignal,
-              stopWhen: isStepCount(6),
+              stopWhen: isStepCount(8),
               onFinish: async ({ text }) => {
                 const partsToSave: Array<Record<string, unknown>> = [];
                 for (const tr of collectedToolTraces) {

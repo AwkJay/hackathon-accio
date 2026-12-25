@@ -405,3 +405,64 @@ export async function createEvalToken(
     profile: toSafeUser(userRow!),
   };
 }
+
+/**
+ * Isolated zero-signup browser guest trial (`isEval: true` for 48h auto-cleanup),
+ * without minting an unused MCP bearer token row.
+ */
+export async function createGuestUser(
+  db: AppDatabase,
+  input: {
+    diet: Diet;
+    allergens: string[];
+    city: string;
+    budget: number;
+  },
+  now = new Date(),
+) {
+  const cleanupCutoff = new Date(now.getTime() - EVAL_CLEANUP_AGE_MS);
+  const staleUsers = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.isEval, true), lt(users.createdAt, cleanupCutoff)))
+    .limit(25)
+    .catch(() => []);
+  if (staleUsers.length > 0) {
+    const staleIds = staleUsers.map((u) => u.id);
+    await db
+      .delete(orders)
+      .where(inArray(orders.userId, staleIds))
+      .catch(() => {});
+    await db
+      .delete(users)
+      .where(inArray(users.id, staleIds))
+      .catch(() => {});
+  }
+
+  const userId = generateId('guest_usr', 8);
+  const centroid = getCityCentroid(input.city);
+  const [userRow] = await db
+    .insert(users)
+    .values({
+      id: userId,
+      email: null,
+      passwordHash: null,
+      name: 'Guest',
+      isEval: true,
+      diet: input.diet,
+      allergens: input.allergens,
+      city: input.city,
+      deliveryAddress: `${input.city} Central (Guest Default)`,
+      lat: centroid.lat,
+      lng: centroid.lng,
+      defaultBudgetInr: input.budget,
+      createdAt: now,
+    })
+    .returning();
+
+  const session = await createSession(db, userId);
+  return {
+    user: toSafeUser(userRow!),
+    session,
+  };
+}

@@ -62,6 +62,7 @@ export interface CartDto {
 
 export function CartRail({
   cart,
+  defaultBudgetInr = 500,
   onMutateQty,
   onClear,
   onPreview,
@@ -71,6 +72,7 @@ export function CartRail({
   lastActionNote,
 }: {
   cart: CartDto | null;
+  defaultBudgetInr?: number;
   onMutateQty: (dishId: string, nextQty: number) => void;
   onClear: () => void;
   onPreview: () => void;
@@ -102,7 +104,7 @@ export function CartRail({
   }, [cart?.active_confirmation]);
 
   const total = cart?.total_inr ?? 0;
-  const budget = cart?.profile_budget_inr ?? 500;
+  const budget = cart?.profile_budget_inr ?? defaultBudgetInr;
   const threshold = cart?.high_value_threshold_inr ?? 2000;
   const meterMax = Math.max(threshold * 1.25, budget * 1.2, total * 1.1);
   const fillPct = Math.min(100, (total / meterMax) * 100);

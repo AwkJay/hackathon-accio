@@ -69,7 +69,7 @@ sequenceDiagram
   else Allowed
     D->>D: Atomic CAS UPDATE confirmations SET state='CONSUMED' WHERE state='ISSUED'
     D->>D: Insert order + order_event + clear cart + ORDER_PLACED audit
-    D-->>U: 200 PLACED (tracking_url + SSE /api/orders/:id/stream)
+    D-->>U: 201 PLACED (tracking_url + SSE /api/orders/:id/stream)
   end
 ```
 
@@ -94,8 +94,17 @@ sequenceDiagram
 | ADR-004 | Deferred audit writes on transaction rollback | Returning audit payloads out of `db.transaction()` before throwing guarantees blocked attempts (`HIGH_VALUE_BLOCKED`, `CONFIRMATION_EXPIRED`, `CONFIRMATION_REPLAY_BLOCKED`) never vanish with Postgres rollbacks. |
 | ADR-005 | Defense-in-depth untrusted data handling | Layer 1a strips invisible chars + redacts injection sentences into `safe_description`; Layer 2 separates `raw_description` from public queries, wraps prose in `trust: 'untrusted_merchant_data'`, and replaces raw text with `<untrusted_merchant_data>` XML fencing in Genie tool outputs. |
 | ADR-006 | Advisory `d3-flash` `/v1/systemone` gate | Single batched `structured_decision` call (`state` + `questions: { <k>: { type: "noul", instructions } }`) verified live (`ambiguous=0.960`, `injection=0.999`, `confirm_neg=0.049`, `confirm_yes=0.895`). Never replaces deterministic code checks; degrades gracefully to `null`. |
-| ADR-007 | Dual DB driver (Supabase `:6543` / PGlite) | Remote Postgres uses `prepare: false, max: 5` for Supavisor transaction pooling (`bom1` Mumbai pinned alongside `ap-south-1`); local dev/tests dynamically import `@electric-sql/pglite` (`serverExternalPackages`) so WASM stays out of serverless bundles. |
+| ADR-007 | Dual DB driver (Supabase `:6543` / PGlite) | Remote Postgres uses `prepare: false, max: 2, idle_timeout: 10` for Supavisor transaction pooling (`bom1` Mumbai pinned alongside `ap-south-1`; lowered from `max: 5` after fixing a post-turn `useEffect` loop that hit `EMAXCONN: 200`); local dev/tests dynamically import `@electric-sql/pglite` (`serverExternalPackages`) so WASM stays out of serverless bundles. |
 | ADR-008 | Authoritative dataset semantics | `is_open` is checked strictly (ignoring wall-clock vs `open_hours`, keeping `R120` night-open orderable). Allergen/diet checks trust dataset fields verbatim. |
 | ADR-009 | Strict same-city delivery gate (`CITY_MISMATCH`) | Rejects cross-city `add_to_cart`, `update_cart_item`, `preview_order`, and `place_order` (`422 CITY_MISMATCH`) with safe alternatives in the user's city, eliminating impossible inter-city ETAs (e.g. Hyderabad → Bengaluru `1986 min`). |
 | ADR-010 | Serverless-safe timestamp order simulator + SSE | Stages transition deterministically at `0/15/40/80/120s` with conditional `UPDATE ... WHERE status = currentStatus` (no duplicate events). Rate limiting (`src/lib/rate-limit.ts`) is **in-memory per instance** — honest demo trade-off; multi-region production would swap in Redis/Upstash. |
 | ADR-011 | `skipTrailingSlashRedirect: true` | Avoids `308` redirects on `POST /mcp/` so strict remote MCP clients never drop `Authorization` headers. |
+| ADR-012 | Replay-safe `409` w/ recovery hint | Replaying a consumed `confirmation_id` stays strictly `409 CONFIRMATION_ALREADY_USED` (never bypasses single-use), while attaching `existing_order_id`, `existing_order_status`, and `idempotent_recovery_tool: "track_order"` so honest agents recover without re-ordering. |
+
+## 5. Known Limitations & Next Steps
+
+- **In-memory rate limiting:** `src/lib/rate-limit.ts` is per serverless instance; multi-region production would use Redis / Upstash.
+- **SSE backed by Postgres polling:** `/api/orders/[id]/stream` checks the deterministic timestamp simulator every 2s inside a 55s rollover window rather than Postgres `LISTEN/NOTIFY`.
+- **LLM latency:** AMD TokenLab `Qwen4-35B-A3B` currently averages `p50: 17s` (`intents` v2) and `39s` (`hinglish` v2); prompt caching or a faster tool-calling model would cut UX latency substantially.
+- **Chat thread UI restore & eval variance:** Messages live in client state (resetting on route navigation back to `/`), and v2 eval suites ran `--runs 1` (re-running `--runs 3` against live prod would tighten confidence intervals).
+- **Auth extensibility:** Automated evals use `POST /api/eval/token` Bearer tokens per hackathon contract; adding OAuth 2.0 + RFC 9728 metadata alongside Bearer would raise API readiness scores further.

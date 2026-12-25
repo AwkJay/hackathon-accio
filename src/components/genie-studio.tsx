@@ -4,6 +4,7 @@ import { useChat } from '@ai-sdk/react';
 import { DefaultChatTransport } from 'ai';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import {
   ChevronDown,
   ChevronRight,
@@ -20,6 +21,7 @@ import { CartRail, type CartDto } from '@/components/cart-rail';
 import { ProfileDrawer } from '@/components/profile-drawer';
 import { SiteFooter } from '@/components/site-footer';
 import { VoiceControls } from '@/components/voice-controls';
+import { CUISINE_LIST, getCuisineImage } from '@/lib/cuisine-images';
 
 interface PreferencesDto {
   total_orders: number;
@@ -805,6 +807,50 @@ export function GenieStudio({
             <AuthPanel headingLevel="h2" onSuccess={refreshData} />
           </div>
         </main>
+        <section
+          aria-label="Explore cuisines"
+          className="border-t border-hairline bg-surface"
+        >
+          <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 pb-6">
+              <h2 className="text-lg font-semibold tracking-tight text-ink">
+                Eight cuisines, guarded at every step
+              </h2>
+              <Link
+                href="/restaurants"
+                className="text-[13px] font-medium text-terracotta transition-colors hover:text-terracotta-hover"
+              >
+                View all 120 restaurants
+              </Link>
+            </div>
+            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4 lg:grid-cols-8">
+              {CUISINE_LIST.map((c) => {
+                const imgSrc = getCuisineImage(c);
+                return (
+                  <Link
+                    key={c}
+                    href={`/restaurants?cuisine=${encodeURIComponent(c)}`}
+                    className="group flex flex-col items-center gap-2 rounded-xl px-2 py-3 text-center transition-colors hover:bg-paper"
+                  >
+                    {imgSrc && (
+                      <Image
+                        src={imgSrc}
+                        alt={c}
+                        width={96}
+                        height={96}
+                        unoptimized
+                        className="h-20 w-20 object-contain mix-blend-multiply transition-transform duration-200 group-hover:-translate-y-0.5 group-hover:scale-105"
+                      />
+                    )}
+                    <span className="text-xs font-medium text-ink-secondary transition-colors group-hover:text-ink">
+                      {c}
+                    </span>
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </section>
         <SiteFooter />
       </div>
     );

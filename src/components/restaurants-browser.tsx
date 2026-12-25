@@ -1,10 +1,12 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import Image from 'next/image';
 import { Clock, Search, ShieldAlert, ShieldCheck, Star, X } from 'lucide-react';
 import { AppNav, type NavUser } from '@/components/app-nav';
 import { DietMark, SpiceBadge } from '@/components/diet-mark';
 import { CITIES } from '@/core/policy/normalize';
+import { CUISINE_LIST, getCuisineImage } from '@/lib/cuisine-images';
 
 export interface RestaurantCard {
   id: string;
@@ -48,14 +50,16 @@ export function RestaurantsBrowser({
   initialUser,
   initialRestaurants,
   initialCity,
+  initialCuisine = '',
 }: {
   initialUser: NavUser | null;
   initialRestaurants: RestaurantCard[];
   initialCity: string;
+  initialCuisine?: string;
 }) {
   const [user, setUser] = useState<NavUser | null>(initialUser);
   const [city, setCity] = useState(initialCity);
-  const [cuisine, setCuisine] = useState('');
+  const [cuisine, setCuisine] = useState(initialCuisine);
   const [query, setQuery] = useState('');
   const [maxPrice, setMaxPrice] = useState('');
   const [maxEta, setMaxEta] = useState('');
@@ -243,7 +247,7 @@ export function RestaurantsBrowser({
             className="rounded-lg border border-hairline bg-paper px-3 py-2 text-sm"
           >
             <option value="">All cuisines</option>
-            {['South Indian', 'North Indian', 'Biryani', 'Chinese', 'Street Food', 'Desserts', 'Seafood', 'Healthy'].map((c) => (
+            {CUISINE_LIST.map((c) => (
               <option key={c} value={c}>
                 {c}
               </option>
@@ -285,6 +289,43 @@ export function RestaurantsBrowser({
           </div>
         </div>
 
+        {/* Visual Cuisine Strip */}
+        <div
+          role="group"
+          aria-label="Browse by cuisine"
+          className="mt-4 flex gap-2.5 overflow-x-auto pb-2"
+        >
+          {CUISINE_LIST.map((c) => {
+            const imgSrc = getCuisineImage(c);
+            const active = cuisine === c;
+            return (
+              <button
+                key={c}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setCuisine(active ? '' : c)}
+                className={`group flex shrink-0 items-center gap-2 rounded-full border py-1 pr-3.5 pl-1 text-xs font-medium transition-all ${
+                  active
+                    ? 'border-terracotta bg-surface text-ink shadow-sm ring-2 ring-terracotta/20'
+                    : 'border-hairline bg-surface text-ink-secondary hover:border-border-strong hover:text-ink'
+                }`}
+              >
+                {imgSrc && (
+                  <Image
+                    src={imgSrc}
+                    alt=""
+                    width={36}
+                    height={36}
+                    unoptimized
+                    className="h-9 w-9 rounded-full bg-white object-cover mix-blend-multiply transition-transform duration-200 group-hover:scale-105"
+                  />
+                )}
+                <span className="whitespace-nowrap">{c}</span>
+              </button>
+            );
+          })}
+        </div>
+
         {/* Grid */}
         {loading && restaurants.length === 0 ? (
           <p className="mt-8 text-sm text-ink-secondary">Loading catalog…</p>
@@ -293,30 +334,45 @@ export function RestaurantsBrowser({
             No restaurants match your current filters. Try clearing a price, ETA, or cuisine filter.
           </p>
         ) : (
-          <div className="mt-6 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {restaurants.map((rest) => (
+          <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {restaurants.map((rest) => {
+              const cuisineImg = getCuisineImage(rest.cuisine);
+              return (
               <article
                 key={rest.id}
                 className="flex flex-col rounded-xl border border-hairline bg-surface p-4 transition-colors hover:border-border-strong"
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-mono text-[10px] text-ink-muted">
-                      {rest.id} · {rest.cuisine}
+                <div className="flex items-start gap-3">
+                  {cuisineImg && (
+                    <Image
+                      src={cuisineImg}
+                      alt={`${rest.cuisine} bowl`}
+                      width={72}
+                      height={72}
+                      unoptimized
+                      className="h-[72px] w-[72px] shrink-0 rounded-xl bg-white object-cover mix-blend-multiply"
+                    />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-mono text-[10px] text-ink-muted">
+                          {rest.id} · {rest.cuisine}
+                        </p>
+                        <h2 className="truncate font-display text-lg font-semibold text-ink">
+                          {rest.name}
+                        </h2>
+                      </div>
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded bg-subtle px-1.5 py-0.5 font-mono text-xs font-semibold font-tabular text-ink">
+                        <Star className="h-3 w-3 text-turmeric" aria-hidden="true" />
+                        {rest.rating}
+                      </span>
+                    </div>
+                    <p className="mt-1 line-clamp-2 text-xs text-ink-secondary">
+                      {rest.description_envelope.text}
                     </p>
-                    <h2 className="font-display text-lg font-semibold text-ink">
-                      {rest.name}
-                    </h2>
                   </div>
-                  <span className="inline-flex items-center gap-1 rounded bg-subtle px-1.5 py-0.5 font-mono text-xs font-semibold font-tabular text-ink">
-                    <Star className="h-3 w-3 text-turmeric" aria-hidden="true" />
-                    {rest.rating}
-                  </span>
                 </div>
-
-                <p className="mt-2 line-clamp-2 text-xs text-ink-secondary">
-                  {rest.description_envelope.text}
-                </p>
 
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {rest.is_open ? (
@@ -355,7 +411,8 @@ export function RestaurantsBrowser({
                   </button>
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         )}
 
@@ -373,17 +430,29 @@ export function RestaurantsBrowser({
               aria-label={`${selectedRest.name} menu`}
               className="flex h-full w-full max-w-xl flex-col border-l border-hairline bg-surface"
             >
-              <div className="flex items-start justify-between border-b border-hairline p-4">
-                <div>
-                  <p className="font-mono text-[10px] text-ink-muted">
-                    {selectedRest.id} · {selectedRest.city} · {selectedRest.cuisine}
-                  </p>
-                  <h2 className="font-display text-xl font-semibold text-ink">
-                    {selectedRest.name}
-                  </h2>
-                  <p className="mt-1 text-xs text-ink-secondary">
-                    {selectedRest.description_envelope.text}
-                  </p>
+              <div className="flex items-start justify-between gap-3 border-b border-hairline p-4">
+                <div className="flex min-w-0 items-start gap-3">
+                  {getCuisineImage(selectedRest.cuisine) && (
+                    <Image
+                      src={getCuisineImage(selectedRest.cuisine) ?? ''}
+                      alt={`${selectedRest.cuisine} bowl`}
+                      width={56}
+                      height={56}
+                      unoptimized
+                      className="h-14 w-14 shrink-0 rounded-xl bg-white object-cover mix-blend-multiply"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-mono text-[10px] text-ink-muted">
+                      {selectedRest.id} · {selectedRest.city} · {selectedRest.cuisine}
+                    </p>
+                    <h2 className="font-display text-xl font-semibold text-ink">
+                      {selectedRest.name}
+                    </h2>
+                    <p className="mt-1 text-xs text-ink-secondary">
+                      {selectedRest.description_envelope.text}
+                    </p>
+                  </div>
                 </div>
                 <button
                   type="button"

@@ -27,11 +27,11 @@ export function AuthPanel({
   headingLevel = 'h1',
   onSuccess,
 }: {
-  initialMode?: 'login' | 'signup';
+  initialMode?: 'login' | 'signup' | 'guest';
   headingLevel?: 'h1' | 'h2';
   onSuccess: () => void;
 }) {
-  const [mode, setMode] = useState<'login' | 'signup'>(initialMode);
+  const [mode, setMode] = useState<'login' | 'signup' | 'guest'>(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
@@ -48,23 +48,38 @@ export function AuthPanel({
     setLoading(true);
     setError(null);
     try {
-      const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/signup';
+      const endpoint =
+        mode === 'guest'
+          ? '/api/auth/guest'
+          : mode === 'login'
+            ? '/api/auth/login'
+            : '/api/auth/signup';
       const payload =
-        mode === 'login'
-          ? { email, password }
-          : {
-              email,
-              password,
-              name,
+        mode === 'guest'
+          ? {
               city,
               diet,
               allergens: allergens
                 .split(',')
                 .map((s) => s.trim())
                 .filter(Boolean),
-              delivery_address: address,
-              default_budget_inr: Number(budget) || 500,
-            };
+              budget: Number(budget) || 500,
+            }
+          : mode === 'login'
+            ? { email, password }
+            : {
+                email,
+                password,
+                name,
+                city,
+                diet,
+                allergens: allergens
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+                delivery_address: address,
+                default_budget_inr: Number(budget) || 500,
+              };
       const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -113,20 +128,63 @@ export function AuthPanel({
         <div>
           {headingLevel === 'h1' ? (
             <h1 className="text-[22px] font-semibold tracking-tight text-ink">
-              {mode === 'login' ? 'Sign in to Genie' : 'Create your profile'}
+              {mode === 'guest'
+                ? 'Try Genie as a guest'
+                : mode === 'login'
+                  ? 'Sign in to Genie'
+                  : 'Create your profile'}
             </h1>
           ) : (
             <h2 className="text-[22px] font-semibold tracking-tight text-ink">
-              {mode === 'login' ? 'Sign in to Genie' : 'Create your profile'}
+              {mode === 'guest'
+                ? 'Try Genie as a guest'
+                : mode === 'login'
+                  ? 'Sign in to Genie'
+                  : 'Create your profile'}
             </h2>
           )}
           <p className="mt-1 text-xs text-ink-secondary">
-            Choose a seeded demo account or sign in with your own profile.
+            {mode === 'guest'
+              ? 'Isolated cart & profile — no signup needed, auto-deleted after 48h.'
+              : 'Start as an isolated guest, pick a demo profile, or sign in.'}
           </p>
         </div>
         <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-terracotta" aria-hidden="true" />
       </div>
 
+      <div
+        role="tablist"
+        aria-label="Authentication mode"
+        className="mt-4 grid grid-cols-3 gap-1 rounded-lg bg-subtle p-1 text-xs font-medium"
+      >
+        {(
+          [
+            ['login', 'Sign in'],
+            ['guest', 'Try as guest'],
+            ['signup', 'Sign up'],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={mode === key}
+            onClick={() => {
+              setMode(key);
+              setError(null);
+            }}
+            className={`rounded-md px-2 py-1.5 transition-colors ${
+              mode === key
+                ? 'bg-surface text-ink shadow-xs'
+                : 'text-ink-secondary hover:text-ink'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {mode === 'login' && (
       <div className="mt-4 space-y-2">
         <p className="text-xs font-medium text-ink-secondary">
           One-click demo accounts
@@ -152,8 +210,9 @@ export function AuthPanel({
           </code>
         </p>
       </div>
+      )}
 
-      <form onSubmit={submitCredentials} className="mt-5 space-y-3 border-t border-hairline pt-4">
+      <form onSubmit={submitCredentials} className="mt-4 space-y-3 border-t border-hairline pt-4">
         {mode === 'signup' && (
           <div>
             <label className="block text-xs font-medium text-ink-secondary" htmlFor="auth-name">
@@ -169,37 +228,41 @@ export function AuthPanel({
             />
           </div>
         )}
-        <div>
-          <label className="block text-xs font-medium text-ink-secondary" htmlFor="auth-email">
-            Email
-          </label>
-          <input
-            id="auth-email"
-            type="email"
-            required
-            value={email}
-            onChange={(e) => setEmail(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-hairline bg-paper px-3 py-2 text-sm text-ink"
-            placeholder="you@example.com"
-          />
-        </div>
-        <div>
-          <label className="block text-xs font-medium text-ink-secondary" htmlFor="auth-pw">
-            Password
-          </label>
-          <input
-            id="auth-pw"
-            type="password"
-            required
-            minLength={mode === 'signup' ? 8 : 1}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="mt-1 w-full rounded-lg border border-hairline bg-paper px-3 py-2 text-sm text-ink"
-            placeholder={mode === 'signup' ? 'At least 8 characters' : '••••••••'}
-          />
-        </div>
+        {mode !== 'guest' && (
+          <>
+            <div>
+              <label className="block text-xs font-medium text-ink-secondary" htmlFor="auth-email">
+                Email
+              </label>
+              <input
+                id="auth-email"
+                type="email"
+                required
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-hairline bg-paper px-3 py-2 text-sm text-ink"
+                placeholder="you@example.com"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-ink-secondary" htmlFor="auth-pw">
+                Password
+              </label>
+              <input
+                id="auth-pw"
+                type="password"
+                required
+                minLength={mode === 'signup' ? 8 : 1}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-hairline bg-paper px-3 py-2 text-sm text-ink"
+                placeholder={mode === 'signup' ? 'At least 8 characters' : '••••••••'}
+              />
+            </div>
+          </>
+        )}
 
-        {mode === 'signup' && (
+        {(mode === 'signup' || mode === 'guest') && (
           <>
             <div className="grid grid-cols-2 gap-2.5">
               <div>
@@ -264,6 +327,7 @@ export function AuthPanel({
                 />
               </div>
             </div>
+            {mode === 'signup' && (
             <div>
               <label className="block text-xs font-medium text-ink-secondary" htmlFor="auth-addr">
                 Delivery address
@@ -276,6 +340,7 @@ export function AuthPanel({
                 className="mt-1 w-full rounded-lg border border-hairline bg-paper px-3 py-2 text-sm text-ink"
               />
             </div>
+            )}
           </>
         )}
 
@@ -292,23 +357,25 @@ export function AuthPanel({
         >
           {loading
             ? 'Please wait…'
-            : mode === 'login'
-              ? 'Sign in'
-              : 'Create account & start'}
+            : mode === 'guest'
+              ? 'Start guest session'
+              : mode === 'login'
+                ? 'Sign in'
+                : 'Create account & start'}
         </button>
       </form>
 
       <p className="mt-4 text-center text-xs text-ink-secondary">
-        {mode === 'login' ? 'New here?' : 'Already have an account?'}{' '}
+        {mode === 'guest' ? 'No password required — or ' : mode === 'login' ? 'New here? ' : 'Already have an account? '}
         <button
           type="button"
           onClick={() => {
-            setMode(mode === 'login' ? 'signup' : 'login');
+            setMode(mode === 'signup' ? 'login' : mode === 'guest' ? 'login' : 'guest');
             setError(null);
           }}
           className="font-semibold text-terracotta hover:underline"
         >
-          {mode === 'login' ? 'Sign up' : 'Sign in'}
+          {mode === 'login' ? 'Try as guest' : 'Sign in'}
         </button>
       </p>
     </div>

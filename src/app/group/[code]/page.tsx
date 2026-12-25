@@ -25,6 +25,15 @@ interface GroupDto {
     safe_for_everyone: boolean;
     conflicting_members: Array<{ name: string; reasons: string[] }>;
   }>;
+  member_totals?: Array<{
+    member_name: string;
+    diet: string;
+    item_count: number;
+    subtotal_inr: number;
+    share_of_subtotal_pct: number;
+  }>;
+  delivery_fee_inr?: number;
+  grand_total_inr?: number;
   total_inr: number;
   requires_high_value_confirm: boolean;
 }
@@ -209,7 +218,7 @@ export default function GroupDetailPage() {
                     className="rounded-lg border border-hairline bg-paper px-3 py-2 text-sm"
                   />
                 </div>
-                <h3 className="pt-2 text-xs font-semibold uppercase tracking-wide text-ink-secondary">
+                <h3 className="pt-2 text-xs font-semibold text-ink-secondary">
                   Group Cart ({group.items.length})
                 </h3>
                 <ul className="space-y-2">
@@ -231,6 +240,49 @@ export default function GroupDetailPage() {
                     </li>
                   ))}
                 </ul>
+
+                {group.member_totals && group.member_totals.length > 0 && (
+                  <div className="mt-3 rounded-lg border border-hairline bg-paper p-3">
+                    <div className="flex items-baseline justify-between gap-2 pb-2">
+                      <h3 className="text-xs font-semibold text-ink">
+                        Bill split · Who owes what
+                      </h3>
+                      <span className="font-mono text-[10px] font-tabular text-ink-muted">
+                        + ₹{group.delivery_fee_inr ?? 0} delivery
+                      </span>
+                    </div>
+                    <ul className="divide-y divide-hairline">
+                      {group.member_totals.map((m) => (
+                        <li
+                          key={m.member_name}
+                          className="flex items-center justify-between gap-2 py-1.5 text-xs"
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="truncate font-medium text-ink">{m.member_name}</span>
+                            <span className="rounded bg-emerald-soft px-1.5 py-0.5 font-mono text-[10px] capitalize text-emerald">
+                              {m.diet}
+                            </span>
+                            <span className="font-mono text-[10px] text-ink-muted">
+                              {m.item_count} {m.item_count === 1 ? 'item' : 'items'}
+                            </span>
+                          </div>
+                          <div className="flex shrink-0 items-baseline gap-2 font-mono font-tabular">
+                            <span className="text-[10px] text-ink-muted">
+                              {m.share_of_subtotal_pct}%
+                            </span>
+                            <span className="font-semibold text-ink">₹{m.subtotal_inr}</span>
+                          </div>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="mt-2 flex items-center justify-between border-t border-hairline pt-2 text-xs font-semibold text-ink">
+                      <span>Combined total</span>
+                      <span className="font-mono font-tabular">
+                        ₹{group.grand_total_inr ?? group.total_inr}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </section>
 
               <section className="space-y-2 rounded-xl border border-hairline bg-surface p-4">

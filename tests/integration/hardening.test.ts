@@ -17,6 +17,7 @@ import { searchRestaurants } from '@/services/catalog.service';
 import {
   addGroupOrderItem,
   createGroupOrder,
+  getGroupOrderByCode,
   importGroupToHostCart,
 } from '@/services/group.service';
 import {
@@ -326,5 +327,66 @@ describe('hardening regressions: audit persistence, cart/order races, search, an
       .from(users)
       .where(eq(users.id, oldUser.profile.id));
     expect(remaining).toBeUndefined();
+  });
+
+  it('keeps place_order replay blocked 409 while returning existing_order_id recovery details', async () => {
+    const u = await createEvalToken(ctx.db, {
+      diet: 'veg',
+      allergens: [],
+      city: 'Bengaluru',
+      budget: 500,
+    });
+    await addToCart(ctx.db, u.profile, { dish_id: 'D0001', quantity: 1 }, 'mcp');
+    const prev = await previewOrder(ctx.db, u.profile, 'mcp');
+    const placed = await placeOrder(ctx.db, u.profile, { confirmation_id: prev.confirmation_id }, 'mcp');
+
+    let caught: unknown;
+    try {
+      await placeOrder(ctx.db, u.profile, { confirmation_id: prev.confirmation_id }, 'mcp');
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toMatchObject({
+      code: 'CONFIRMATION_ALREADY_USED',
+      httpStatus: 409,
+      details: {
+        existing_order_id: placed.order_id,
+        idempotent_recovery_tool: 'track_order',
+      },
+    });
+  });
+
+  it('computes accurate per-person bill split totals on group orders', async () => {
+    const host = await createEvalToken(ctx.db, {
+      diet: 'veg',
+      allergens: [],
+      city: 'Bengaluru',
+      budget: 1000,
+    });
+    const grp = await createGroupOrder(ctx.db, host.profile, {
+      restaurant_id: 'R001',
+      title: 'Split Test',
+    });
+    await addGroupOrderItem(ctx.db, grp.code, {
+      member_name: 'Asha',
+      member_diet: 'veg',
+      member_allergens: [],
+      dish_id: 'D0001',
+      quantity: 2,
+    });
+    await addGroupOrderItem(ctx.db, grp.code, {
+      member_name: 'Kabir',
+      member_diet: 'veg',
+      member_allergens: [],
+      dish_id: 'D0001',
+      quantity: 1,
+    });
+    const detail = await getGroupOrderByCode(ctx.db, grp.code);
+    const asha = detail.member_totals.find((m) => m.member_name === 'Asha');
+    const kabir = detail.member_totals.find((m) => m.member_name === 'Kabir');
+    expect(asha?.item_count).toBe(2);
+    expect(kabir?.item_count).toBe(1);
+    expect((asha?.subtotal_inr ?? 0) + (kabir?.subtotal_inr ?? 0)).toBe(detail.total_inr);
+    expect(detail.grand_total_inr).toBe(detail.total_inr + detail.delivery_fee_inr);
   });
 });

@@ -7,6 +7,7 @@ import {
   restaurants,
 } from '@/db/schema';
 import { DomainError } from '@/core/errors';
+import { calculateDeliveryFeeInr } from '@/core/eta/eta';
 import {
   checkDishForGroup,
   computeGroupAllergenIntersection,
@@ -164,6 +165,39 @@ export async function getGroupOrderByCode(db: AppDatabase, code: string) {
   });
 
   const totalInr = enrichedItems.reduce((sum, i) => sum + i.line_total_inr, 0);
+  const deliveryFeeInr = enrichedItems.length > 0 ? calculateDeliveryFeeInr(totalInr) : 0;
+  const grandTotalInr = totalInr + deliveryFeeInr;
+
+  const memberSubtotalMap = new Map<
+    string,
+    { member_name: string; diet: string; item_count: number; subtotal_inr: number }
+  >();
+  for (const p of group.participantsJson) {
+    memberSubtotalMap.set(p.name.toLowerCase(), {
+      member_name: p.name,
+      diet: p.diet,
+      item_count: 0,
+      subtotal_inr: 0,
+    });
+  }
+  for (const item of enrichedItems) {
+    const key = item.member_name.toLowerCase();
+    const existing = memberSubtotalMap.get(key) ?? {
+      member_name: item.member_name,
+      diet: 'veg',
+      item_count: 0,
+      subtotal_inr: 0,
+    };
+    existing.item_count += item.quantity;
+    existing.subtotal_inr += item.line_total_inr;
+    memberSubtotalMap.set(key, existing);
+  }
+  const memberTotals = Array.from(memberSubtotalMap.values())
+    .sort((a, b) => b.subtotal_inr - a.subtotal_inr || a.member_name.localeCompare(b.member_name))
+    .map((m) => ({
+      ...m,
+      share_of_subtotal_pct: totalInr > 0 ? Math.round((m.subtotal_inr / totalInr) * 100) : 0,
+    }));
 
   return {
     id: group.id,
@@ -175,8 +209,11 @@ export async function getGroupOrderByCode(db: AppDatabase, code: string) {
     participants: group.participantsJson,
     intersection,
     items: enrichedItems,
+    member_totals: memberTotals,
+    delivery_fee_inr: deliveryFeeInr,
+    grand_total_inr: grandTotalInr,
     total_inr: totalInr,
-    requires_high_value_confirm: totalInr > 2000,
+    requires_high_value_confirm: grandTotalInr > 2000,
     expires_at: group.expiresAt.toISOString(),
   };
 }

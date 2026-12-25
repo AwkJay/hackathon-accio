@@ -423,21 +423,47 @@ export async function placeOrder(
     }
 
     if (cfm.state === 'CONSUMED') {
+      const [existingOrder] = await txDb
+        .select({
+          id: orders.id,
+          status: orders.status,
+        })
+        .from(orders)
+        .where(
+          and(
+            eq(orders.confirmationId, confirmationId),
+            eq(orders.userId, user.id),
+          ),
+        )
+        .limit(1);
       deferredAudits.push({
         userId: user.id,
         source,
         eventType: 'CONFIRMATION_REPLAY_BLOCKED',
         toolName: 'place_order',
         targetId: confirmationId,
-        details: { state: cfm.state },
+        details: {
+          state: cfm.state,
+          existing_order_id: existingOrder?.id ?? null,
+        },
       });
+      const recoveryHint = existingOrder
+        ? `This confirmation_id was already consumed to place order ${existingOrder.id} (${existingOrder.status}). Do not re-order — call track_order to check its status.`
+        : 'This confirmation_id has already been used. Call preview_order for a new order.';
       return {
         ok: false,
         audits: deferredAudits,
         error: new DomainError({
           code: 'CONFIRMATION_ALREADY_USED',
           httpStatus: 409,
-          message: 'This confirmation_id has already been used. Call preview_order for a new order.',
+          message: recoveryHint,
+          details: existingOrder
+            ? {
+                existing_order_id: existingOrder.id,
+                existing_order_status: existingOrder.status,
+                idempotent_recovery_tool: 'track_order',
+              }
+            : undefined,
         }),
       };
     }
